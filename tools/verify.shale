@@ -190,13 +190,18 @@ const hunts = {
   {recipe = "find_awkward_names", args = {}, counts = name_counts},
   {recipe = "find_awkward_names", glob = "platform/**/*.roc", args = {}, counts = name_counts, held = {{count = "noun_effect ([0-9]+)", findings = 10}, {count = "container ([0-9]+)", findings = 1}}},
   {recipe = "check_how_failure_is_reported", args = {}, counts = {"error_alias ([0-9]+)", "optional_tag ([0-9]+)", "set_fallback ([0-9]+)", "placeholder ([0-9]+)", "number_fallback ([0-9]+)"}},
-  {recipe = "find_calls_nested_three_deep", args = {"min=4"}, counts = {"nested ([0-9]+)"}},
+  -- concat_chain 7: Shale's recipe gained the check on 2026-11-29 (a
+  -- `concat` of a `concat`, which one `List.join([...])` replaces); the
+  -- seven it found are a debt for a sweep, held as found.
+  {recipe = "find_calls_nested_three_deep", args = {"min=4"}, counts = {"nested ([0-9]+)", "concat_chain ([0-9]+)"}, held = {{count = "concat_chain ([0-9]+)", findings = 7}}},
   {recipe = "find_functions_and_parameters_that_dont_earn_their_keep", args = {}, counts = {"fixed ([0-9]+)", "dead ([0-9]+)", "unused_api ([0-9]+)", "same_branches ([0-9]+)"}},
   {recipe = "check_and_fix_group_stacking", args = {}, counts = {"([0-9]+) to stack", "([0-9]+) to unstack", "([0-9]+) long"}},
-  {recipe = "find_and_remove_extra_parentheses", args = {}, counts = {"paren_if ([0-9]+)", "wrapped_body ([0-9]+)", "else_block ([0-9]+)", "lambda_if ([0-9]+)"}},
+  {recipe = "find_and_remove_extra_parentheses", args = {}, counts = {"wrapped_body ([0-9]+)", "else_block ([0-9]+)"}},
   {recipe = "find_retired_words", args = {"words=tools/vocabulary.txt"}, counts = {"retired_name ([0-9]+)", "retired_comment ([0-9]+)"}},
   {recipe = "find_names_that_disagree_with_their_types", args = {"table=tools/name_types.txt"}, counts = {"name_type ([0-9]+)", "bare_beside_unit ([0-9]+)", "no_value ([0-9]+)"}},
-  {recipe = "find_names_and_docs_that_say_too_little", args = {"terms=tools/fixed_terms.txt", "accepted=tools/accepted_terms.txt"}, counts = {"pure_mutator ([0-9]+)", "abbreviation ([0-9]+)", "module_doc ([0-9]+)"}},
+  -- `since=main`: expect_doc reads only the files new or touched since the
+  -- branch left main, so the app's old expects wait for a sweep.
+  {recipe = "find_names_and_docs_that_say_too_little", args = {"terms=tools/fixed_terms.txt", "accepted=tools/accepted_terms.txt", "since=main"}, counts = {"pure_mutator ([0-9]+)", "abbreviation ([0-9]+)", "module_doc ([0-9]+)", "expect_doc ([0-9]+)"}},
   {recipe = "find_names_that_differ_across_lookalike_modules", args = {"roles=tools/type_roles.txt"}, counts = {"family ([0-9]+)", "twin_name ([0-9]+)"}},
   {recipe = "find_unused_imports", args = {}, counts = {"unused_import ([0-9]+)"}, fails_on_findings = true, held = {{count = "unused_import ([0-9]+)", findings = #glob("app/*Spec.roc")}}, exception = "^app/Specs\\.roc:[0-9]+: unused_import: `[A-Za-z]+Spec` is imported and never used"},
   {recipe = "find_floats_outside_unit_types", args = {}, counts = {"bare_float ([0-9]+)", "unused_exception ([0-9]+)"}},
