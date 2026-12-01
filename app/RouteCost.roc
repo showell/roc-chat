@@ -99,7 +99,7 @@ RouteCost :: [].{
 }
 
 # ── tests
-# Each class's name.
+## Each class's name.
 expect
 	[
 		(Constant, "Constant"),

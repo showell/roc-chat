@@ -174,4 +174,5 @@ key_refusal = HttpAnswer.page(
 )
 
 # ── tests
+## A request with an API key is refused, a 403.
 expect key_refusal.status == 403

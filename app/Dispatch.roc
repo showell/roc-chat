@@ -437,9 +437,9 @@ make_message_post! = |{ key, request, directory, acting }| {
 }
 
 # ── tests
-# Each route asks what it does of `Access`: every conversation's GET reads,
-# a channel's link reads its conversation, a topic's link asks for a
-# credential that reads, every write posts, and nothing else asks.
+## Each route asks what it does of `Access`: every conversation's GET reads,
+## a channel's link reads its conversation, a topic's link asks for a
+## credential that reads, every write posts, and nothing else asks.
 expect {
 	key = ConversationKey.from_url_path({
 		path: UnvalidatedString.from_utf8("/chat/dm/1_1/plans".to_utf8())
@@ -474,9 +474,14 @@ expect {
 		].all(|choice| access_asked(choice) == AsksNoConversation)
 }
 
-# Each access refusal: a 403 saying which.
+## Each access refusal is a 403.
 expect access_refusal(NotAMember).status == 403 and access_refusal(ScopeOff).status == 403
+
+## The two access refusals say different things.
 expect access_refusal(NotAMember).body != access_refusal(ScopeOff).body
+
+## A refusal for a reader who is no member says only members may read or
+## post.
 expect
 	access_refusal(NotAMember)
 		== HttpAnswer.page(
@@ -486,6 +491,8 @@ expect
 				text: "Only the members of this conversation's channel or DM may read or post in it.",
 			}),
 		)
+
+## A refusal for a key whose scope is off says the scope doesn't reach.
 expect
 	access_refusal(ScopeOff)
 		== HttpAnswer.page(403, PageKit.notice({ title: "Forbidden", text: "This API key's scope doesn't reach that." }))

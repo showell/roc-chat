@@ -240,16 +240,27 @@ sent_to = |path, reader|
 		NoTile => "none"
 	}
 
-# Each human reader sees their own tile: "You" for the author; a DM's label
-# is the other human's name, a channel's its `#` name, the reader's own
-# DM's their own name. An agent gets none.
+## The author of a DM's message sees its tile labelled with the other
+## human's name, and "You" as its author.
 expect sent_to("/chat/dm/1_2/plans", "Steve") == "Apoorva You"
+
+## The other human of a DM sees its tile labelled with the author's name.
 expect sent_to("/chat/dm/1_2/plans", "Apoorva") == "Steve Steve"
+
+## A channel's tile is labelled with its `#` name.
 expect sent_to("/chat/channel/general/plans", "Apoorva") == "#general Steve"
+
+## An agent is sent no tile.
 expect sent_to("/chat/channel/general/plans", "CC") == "none"
+
+## The reader's own DM's tile is labelled with their own name.
 expect sent_to("/chat/dm/1_1/plans", "Steve") == "Steve You"
-# Each viewer's key, and the tile's event.
+
+## Each viewer's bus key.
 expect RecentStream.bus_key(UserId.chat_owner) == "/recent/1".to_utf8()
+
+## A stream of no tiles sends nothing first, and is held on the viewer's
+## Recent key and their own.
 expect {
 	response = RecentStream.response({
 		viewer: UserId.chat_owner,
@@ -260,6 +271,9 @@ expect {
 		and response.body == []
 		and response.stream_keys == ["/recent/1".to_utf8(), "/viewers/1".to_utf8()]
 }
+
+## A tile's event: its id its message's second, named `tile`, its data the
+## tile's HTML.
 expect
 	Str.from_utf8_lossy(
 		RecentStream.frame({
