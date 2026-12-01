@@ -24,6 +24,7 @@ new_name : Str -> Try({}, [NameTaken, NameReserved, NameTooClose])
 new_name = |text| chat.check_new_human_name({ name: Sample.name(text), leaving: NoOne })
 
 # Free names pass.
+## Free names pass as a new human's.
 expect [
 	"Zoe",
 	"Bob",
@@ -33,9 +34,11 @@ expect [
 	"Helen Help",
 ].all(|text| new_name(text) == Ok({}))
 # A name another user or a channel has, in any case, is taken.
+## A name another user or a channel has, in any case, is taken.
 expect ["steve", "APOORVA", "cc", "General"].all(|text| new_name(text) == Err(NameTaken))
 # Reserved words, in any case, spaced or looking alike, are reserved; and a
 # reserved word is said before a lookalike.
+## Reserved words and their lookalikes are reserved, before a lookalike.
 expect
 	[
 		"Admin",
@@ -60,10 +63,14 @@ expect
 		.all(|text| new_name(text) == Err(NameReserved))
 # Admin is off limits anywhere in a name (Steve, 2026-11-20), as any one of
 # its words, lookalikes included.
+## Admin anywhere in a name, as any of its words, is reserved.
 expect ["Chat Admin", "Chat AdmIn", "Our Sysadmin", "Chat Administrator"].all(|text| new_name(text) == Err(NameReserved))
 # `Adm1n` is no name, as a name holds no digit; asked for at an invite, it is
 # refused before any rule of names is asked.
+## `Adm1n` is no name, as a name holds no digit.
 expect Name.from_str("Adm1n") == Err(ForbiddenCharacter)
+
+## An invite for `Adm1n` is refused.
 expect
 	HumanInvites.invite(
 		chat,
@@ -77,6 +84,7 @@ expect
 # "Allow Steve and Howell separately. Steve is a super common name."): beside
 # an owner named Steve Howell, Steve alone and Howell alone are free, and the
 # owner's full name, or a lookalike of it, is not.
+## Beside an owner named Steve Howell, Steve and Howell are free, his name not.
 expect {
 	howell = Sample.with_default_channel(Directory.with_founder(Sample.name("Steve Howell")))
 	asked = |text| howell.check_new_human_name({ name: Sample.name(text), leaving: NoOne })
@@ -87,6 +95,7 @@ expect {
 }
 # A name that looks like a user's or a channel's is too close: accents,
 # spaces, i for l, rn for m and vv for w.
+## Accents, spaces and lookalike letters of a held name are too close.
 expect [
 	"Stéve",
 	"Stève",
@@ -96,6 +105,8 @@ expect [
 	"Generai",
 	"Genera I",
 ].all(|text| new_name(text) == Err(NameTooClose))
+
+## Lookalikes of a new human's name (rn, vv, l, ii) are too close.
 expect {
 	with_one_more = (chat.add_new_human(Sample.name("Mia Wall")) ?? crash "NamesSpec: Mia's name is free").directory
 	["Rnia Wall", "Mia Vvall", "Mla Wall", "Mia Waii"].all(
@@ -106,8 +117,13 @@ expect {
 	)
 }
 # The rules hold where a new human is made: an invite and a sign-up.
+## A new account named like Steve is too close.
 expect chat.add_new_human(Sample.name("Stéve")).map_ok(|_| {}) == Err(NameTooClose)
+
+## A new account named Admin is reserved.
 expect chat.add_new_human(Sample.name("Admin")).map_ok(|_| {}) == Err(NameReserved)
+
+## An invite named like Steve is too close.
 expect
 	HumanInvites.invite(
 		chat,
@@ -118,6 +134,8 @@ expect
 		},
 	).map_ok(|_| {})
 		== Err(NameTooClose)
+
+## An invite named Support is reserved.
 expect
 	HumanInvites.invite(
 		chat,
@@ -130,24 +148,32 @@ expect
 		== Err(NameReserved)
 # A human renaming keeps clear of others, but their own name is theirs: a
 # lookalike of it passes.
+## A human may rename to a lookalike of their own name.
 expect chat.rename_human({
 	human: Sample.human("Apoorva"),
 	name: Sample.name("Apo orva"),
 }).map_ok(|_| {}) == Ok({})
+
+## A human may not rename to a lookalike of another's name.
 expect chat.rename_human({
 	human: Sample.human("Apoorva"),
 	name: Sample.name("Stéve"),
 }).map_ok(|_| {}) == Err(NameTooClose)
+
+## A human may not rename to a reserved word.
 expect chat.rename_human({
 	human: Sample.human("Apoorva"),
 	name: Sample.name("Root"),
 }).map_ok(|_| {}) == Err(NameReserved)
 # Existing names are never judged: a stored directory holding lookalikes
 # reads, and the admin's agents and channels keep their own rules.
+## A stored directory holding lookalikes reads.
 expect {
 	both = (Sample.directory.add_human(Sample.name("Stéve")) ?? crash "NamesSpec: a free key").directory
 	Directory.from_stored({ users: both.users(), channels: both.channels() }).is_ok()
 }
+
+## The admin's agent may be named Admin.
 expect
 	Sample.directory.add_agent({ name: Sample.name("Admin"), owner: Sample.human("Steve") }).is_ok()
 
@@ -177,22 +203,41 @@ lapsed_at = |second| {
 }
 
 # Lapsed from the second the invite expires, and not a second before.
+## Lapsed at the second the invite expires.
 expect LapsedInvitee.is_lapsed(lapsed_at(604800))
+
+## Lapsed long after it expires.
 expect LapsedInvitee.is_lapsed(lapsed_at(999999))
+
+## Not lapsed a second before it expires.
 expect !LapsedInvitee.is_lapsed(lapsed_at(604799))
+
+## Not lapsed when it is made.
 expect !LapsedInvitee.is_lapsed(lapsed_at(0))
 # Never one who wasn't invited, has a password or GitHub, has no invite yet,
 # or joined once.
+## Never lapsed when not invited.
 expect !LapsedInvitee.is_lapsed({ ..lapsed_at(604800), inviter: NoInviter })
+
+## Never lapsed with a password.
 expect !LapsedInvitee.is_lapsed({ ..lapsed_at(604800), password: HasPassword })
+
+## Never lapsed with GitHub linked.
 expect !LapsedInvitee.is_lapsed({ ..lapsed_at(604800), github: Linked })
+
+## Never lapsed with no invite yet.
 expect !LapsedInvitee.is_lapsed({ ..lapsed_at(604800), invites: [] })
+
+## Never lapsed with a spent invite.
 expect !LapsedInvitee.is_lapsed({ ..lapsed_at(604800), invites: [spend(invite_made(1))] })
+
+## Never lapsed when any invite was spent.
 expect !LapsedInvitee.is_lapsed({
 	..lapsed_at(604800),
 	invites: [invite_made(1), spend(invite_made(2))],
 })
 # An invite made again, still open, keeps them; once it expires too, lapsed.
+## An invite made again keeps them, until it expires too.
 expect {
 	again =
 		HumanInvite.make({
@@ -210,6 +255,7 @@ expect {
 
 # Releasing Zoe frees her name, takes her out of the default channel, and
 # leaves the counter of ids where it was.
+## Releasing Zoe frees her name and her place, and keeps the counter.
 expect {
 	with_zoe = chat.add_new_human(Sample.name("Zoe")) ?? crash "NamesSpec: Zoe's name is free"
 	zoe = with_zoe.user.as_human() ?? crash "NamesSpec: Zoe is a human"
@@ -231,13 +277,19 @@ expect {
 
 # An invite is expired from its expiry's second on, never a second before,
 # and a spent one never.
+## An invite is not expired a second before its expiry.
 expect !invite_made(1).is_expired(Timestamp.at_second(604799))
+
+## An invite is expired at its expiry's second.
 expect invite_made(1).is_expired(Timestamp.at_second(604800))
+
+## A spent invite never expires.
 expect !spend(invite_made(1)).is_expired(Timestamp.at_second(999999))
 # A lapsed invitee beside a lookalike who is not lapsed frees nothing: with
 # the lapsed one released, the name is still too close to the other's, so
 # no release is planned (`NameRelease.plan_release!` keeps the directory as
 # it was, and writes nothing).
+## A lapsed invitee beside a lookalike who isn't frees nothing.
 expect {
 	with_zoe = chat.add_new_human(Sample.name("Zoe")) ?? crash "NamesSpec: Zoe's name is free"
 	lapsed = with_zoe.user.as_human() ?? crash "NamesSpec: Zoe is a human"
@@ -251,6 +303,7 @@ expect {
 }
 
 # The refusals' statuses and words.
+## The refusals' statuses and words.
 expect {
 	reserved = HumanInvites.refusal_notice(NameReserved)
 	too_close = HumanInvites.refusal_notice(NameTooClose)
