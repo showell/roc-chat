@@ -316,6 +316,10 @@ expect {
 		and since_by("since=5", [("Last-Event-ID", "9"), ("Last-Event-ID", "9")]) == Err(BadSince)
 }
 
+## A stream that names no second, neither `?since` nor a Last-Event-ID, as
+## a page left open across a deploy reconnects, is not refused: it opens.
+expect since_by("", []) != Err(NoSince)
+
 ## A tile of the conversation at `path` for Steve, its message of `second`
 ## and saying `words`.
 tile_at : {
