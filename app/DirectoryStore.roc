@@ -150,6 +150,7 @@ users_words : [
 	BadName(UserId),
 	BadOwner(UserId),
 	NoFounder,
+	IdTaken(UserId),
 	CounterBehind,
 ] -> Str
 users_words = |why|
@@ -158,6 +159,7 @@ users_words = |why|
 		BadName(id) => "user ${id.to_str()}'s name is not a name"
 		BadOwner(id) => "user ${id.to_str()}'s owner is no human"
 		NoFounder => "there is no founder, a human of id 1"
+		IdTaken(id) => "two users have the id ${id.to_str()}"
 		CounterBehind => "the counter of user ids is behind a user's id"
 	}
 

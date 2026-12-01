@@ -181,6 +181,34 @@ expect
 		],
 	}).map_ok(|users| users.to_list().len())
 		== Ok(2)
+
+## Two accounts with one id are refused, naming the id (`IdTaken`), the
+## founder's id and a later one alike.
+expect
+	["1", "2"].all(
+		|twice|
+			users_with({
+				counter: "3",
+				accounts: [
+					account({
+						id: "1",
+						name: "Steve",
+						owner: NoOwner,
+					}),
+					account({
+						id: "2",
+						name: "CC",
+						owner: Owner("1"),
+					}),
+					account({
+						id: twice,
+						name: "Bob",
+						owner: NoOwner,
+					}),
+				],
+			}).map_ok(|_| {})
+				== Err(IdTaken(UserId.from_str(twice) ?? crash "StoredDirectorySpec: an id")),
+	)
 # No founder: none at all, or id 1 an agent.
 expect users_with({ counter: "2", accounts: [] }).map_ok(|_| {}) == Err(NoFounder)
 expect users_with({

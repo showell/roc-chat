@@ -4,7 +4,8 @@
 ## among the same users.
 ##
 ## The users can only grow through `add_human` and `add_agent`, so two
-## users with one id, or an agent owned by a stranger, can't be built. The
+## users with one id, or an agent owned by a stranger, can't be built, and
+## `from_stored` refuses files that hold either. The
 ## `User` and `Human` values handed out are made only here. Holding a `User`
 ## proves that this module made it, but not who is acting; that proof is a
 ## `SignedIn`.
@@ -140,9 +141,10 @@ Users :: { all_users : List(Users.User), next : [Next(UserId), Full] }.{
 	## folder read, in any order. Refused when the counter is no id after
 	## the first (`BadCounter`); when a name is no name (`BadName`) or an
 	## owner no id (`BadOwner`), each naming the user; when there is no
-	## founder, a human with id 1 (`NoFounder`); when an id is at or past
-	## the counter (`CounterBehind`); or when an agent's owner is no human
-	## among them (`BadOwner`).
+	## founder, a human with id 1 (`NoFounder`); when two users have one id
+	## (`IdTaken`, naming it); when an id is at or past the counter
+	## (`CounterBehind`); or when an agent's owner is no human among them
+	## (`BadOwner`).
 	from_stored : { counter : List(U8), accounts : List(Users.AccountFacts) } -> Try(
 		Users,
 		[
@@ -150,12 +152,14 @@ Users :: { all_users : List(Users.User), next : [Next(UserId), Full] }.{
 			BadName(UserId),
 			BadOwner(UserId),
 			NoFounder,
+			IdTaken(UserId),
 			CounterBehind,
 		],
 	)
 	from_stored = |{ counter, accounts }| {
 		next = next_from_counter(counter)?
 		all = accounts.sort_with(|a, b| UserId.compare(a.id, b.id)).map_try(user_from_stored)?
+		each_id_once(all)?
 		founder_is_human =
 			match all.first() {
 				Ok(first) => first.id() == UserId.chat_owner and first.role() == Human
@@ -310,6 +314,20 @@ user_from_stored = |facts| {
 	role = role_from_owner(facts.owner) ? |NotAnOwner| BadOwner(id)
 	Ok(Users.User.({ id, name, role }))
 }
+
+## Nothing, when no two of `users_by_id`, held in id order, have one id;
+## else the first id two have (`IdTaken`).
+each_id_once : List(Users.User) -> Try({}, [IdTaken(UserId)])
+each_id_once = |users_by_id|
+	match users_by_id {
+		[first, .. as rest] =>
+			match rest.first() {
+				Ok(second) if second.id() == first.id() => Err(IdTaken(first.id()))
+				Ok(_) => each_id_once(rest)
+				Err(ListWasEmpty) => Ok({})
+			}
+		[] => Ok({})
+	}
 
 ## The role an account's owner gives: none, a human; an id's digits, an
 ## agent of that owner.
