@@ -379,7 +379,7 @@ pub const Server = struct {
             .gone => return,
             .parsed => |p| {
                 var req = p.req;
-                switch (s.answer_in_turn(arena, p.parsed)) {
+                switch (s.answer_in_turn(arena, connection, p.parsed)) {
                     .whole => |response| {
                         var watchdog = s.io.concurrent(shut_after, .{ s.io, connection, s.write_deadline_ms(response), net.ShutdownHow.both, &fired }) catch |e| {
                             log.warn("no task for the write's watchdog ({t}): closed", .{e});
@@ -436,22 +436,44 @@ pub const Server = struct {
         return admit(arena, s.answering(), parsed);
     }
 
-    /// The Roc's answer to `parsed`, in the turn. A stream subscribes to
-    /// its key in the same turn, so a frame the app publishes after this
-    /// call reaches it, and none before it does.
-    fn answer_in_turn(s: *Server, arena: std.mem.Allocator, parsed: Parsed) Opened {
+    /// The Roc's answer to `parsed`, in the turn. A stream on `connection`
+    /// subscribes to its key and takes its slot in the same turn, so a
+    /// frame the app publishes after this call reaches it, none before it
+    /// does, and a later turn that ends its holder's streams ends it too.
+    pub fn answer_in_turn(s: *Server, arena: std.mem.Allocator, connection: net.Stream, parsed: Parsed) Opened {
         s.turn.lockUncancelable(s.io);
         defer s.turn.unlock(s.io);
         return switch (answer(arena, s.answering(), parsed)) {
             .whole => |w| .{ .whole = w },
-            .stream => |st| .{ .stream = .{
-                .answer = st,
-                .sub = s.hub.open(st.keys) catch |e| {
-                    log.warn("no subscriber for the stream {f} ({t}): answered 500", .{ files.loggable(parsed.path), e });
-                    return .{ .whole = failed };
-                },
+            .stream => |st| .{ .stream = s.open_stream(connection, st) catch |e| {
+                log.warn("no subscriber for the stream {f} ({t}): answered 500", .{ files.loggable(parsed.path), e });
+                return .{ .whole = failed };
             } },
         };
+    }
+
+    /// The one way to an `OpenStream`, called in the turn alone: the
+    /// subscriber and the slot taken together, so no turn in between can
+    /// see a stream subscribed but not yet in `slots`, where
+    /// `Slots.end_holder` would miss it. Taking the slot never waits: its
+    /// lock guards a small array, and a stream it ends for this one is only
+    /// shut and woken (`Slots.end`), as `end_holder` already does in the
+    /// turn. `close_stream` gives both back.
+    fn open_stream(s: *Server, connection: net.Stream, st: Streamed) error{OutOfMemory}!OpenStream {
+        const sub = try s.hub.open(st.keys);
+        const held = s.slots.hold(s.io, .{ .all = s.limits.streams_most, .per_holder = s.limits.streams_per_holder }, .{
+            .holder = st.holder,
+            .stream = connection,
+            .sub = sub,
+        });
+        return .{ .answer = st, .sub = sub, .held = held };
+    }
+
+    /// The slot let go first, so no `end_holder` reaches the subscriber
+    /// once it is freed, then the subscriber closed.
+    pub fn close_stream(s: *Server, opened: OpenStream) void {
+        s.slots.let_go(s.io, opened.held);
+        s.hub.close(opened.sub);
     }
 
     /// A held stream, on its connection's task, as its last answer: the
@@ -468,14 +490,8 @@ pub const Server = struct {
     /// its slot its own holder), so a stream held for hours holds none of
     /// the transcript its call read, decoded and rendered.
     fn serve_stream(s: *Server, arena_state: *std.heap.ArenaAllocator, connection: net.Stream, req: *std.http.Server.Request, opened: OpenStream) void {
+        defer s.close_stream(opened);
         const sub = opened.sub;
-        defer s.hub.close(sub);
-        const held = s.slots.hold(s.io, .{ .all = s.limits.streams_most, .per_holder = s.limits.streams_per_holder }, .{
-            .holder = opened.answer.holder,
-            .stream = connection,
-            .sub = sub,
-        });
-        defer s.slots.let_go(s.io, held);
         const headers = std.mem.concat(arena_state.allocator(), std.http.Header, &.{ &sse.headers, opened.answer.headers }) catch return;
         var head_buf: [4096]u8 = undefined;
         var body = blk: {
@@ -541,10 +557,13 @@ pub fn start_app(io: Io, gpa: std.mem.Allocator, root: *const files.DataRoot, wa
 }
 
 /// What the turn gives a connection: a whole answer to write, or a stream
-/// and its subscriber.
+/// with its subscriber and its slot.
 const Opened = union(enum) { whole: Written, stream: OpenStream };
 
-const OpenStream = struct { answer: Streamed, sub: *bus.Subscriber };
+/// A stream subscribed and in `slots`, both taken in one turn by
+/// `Server.open_stream` and given back together by `Server.close_stream`:
+/// one value, so a stream is never subscribed without being endable.
+const OpenStream = struct { answer: Streamed, sub: *bus.Subscriber, held: sse.Slots.Held };
 
 /// A connection there is no task to serve: a 503 written straight to it,
 /// a few bytes the socket's own buffer takes, and closed.

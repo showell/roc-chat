@@ -668,6 +668,61 @@ test "a stream ended for a newer one of its holder lets go of its subscriber and
     try testing.expectEqual(1, r.server.slots.count(io));
 }
 
+test "a stream whose turn ends just before its holder's streams are ended is ended with them, and gets no frame published after" {
+    const r = try Running.start(.{});
+    defer r.stop();
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const port = r.server.port();
+    const started = try exchange(a, port, try ours(a, port, "POST /chat/dm/1_1/plans HTTP/1.1", "content-length: 10\r\n\r\nmarkdown=x"));
+    try testing.expectEqual(303, try status(started));
+    const parsed: http.Parsed = .{
+        .method = "GET",
+        .path = "/chat/dm/1_1/plans/stream",
+        .query = "after=1",
+        .headers = &.{
+            .{ .name = "host", .value = try std.fmt.allocPrint(a, "127.0.0.1:{d}", .{port}) },
+            .{ .name = "cookie", .value = steve_cookie["cookie: ".len .. steve_cookie.len - "\r\n".len] },
+        },
+        .body = "",
+        .port = port,
+    };
+    // The stream's own socket, which ending it shuts.
+    var listener = try http.listen_alone(0);
+    defer listener.deinit(io);
+    const address: Io.net.IpAddress = .{ .ip4 = .loopback(listener.socket.address.getPort()) };
+    const client = try address.connect(io, .{ .mode = .stream });
+    defer client.close(io);
+    const connection = try listener.accept(io);
+    defer connection.close(io);
+    // The three turns in the order that lost the stream: it opens, its
+    // holder's streams are ended (as a revocation does), then a frame is
+    // published on its key. Called one after another, so no thread decides.
+    const opened = switch (r.server.answer_in_turn(a, connection, parsed)) {
+        .stream => |st| st,
+        .whole => return error.TestNotAStream,
+    };
+    defer r.server.close_stream(opened);
+    {
+        r.server.turn.lockUncancelable(io);
+        defer r.server.turn.unlock(io);
+        r.server.slots.end_holder(io, opened.answer.holder);
+    }
+    {
+        r.server.turn.lockUncancelable(io);
+        defer r.server.turn.unlock(io);
+        r.server.hub.publish(opened.answer.keys[0], "id: 2\n\n");
+    }
+    const next = opened.sub.next(0);
+    if (next == .frame) gpa.free(next.frame);
+    try testing.expectEqual(.ended, std.meta.activeTag(next));
+    // Its socket was shut too, so the browser sees it end.
+    var buf: [16]u8 = undefined;
+    var reader = client.reader(io, &buf);
+    try testing.expectError(error.EndOfStream, reader.interface.takeByte());
+}
+
 /// An allocator that counts the bytes its child holds for it, so a test can
 /// see how much a server keeps.
 const Counting = struct {
