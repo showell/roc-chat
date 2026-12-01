@@ -29,6 +29,7 @@
 import Hex
 import Seconds
 import Timestamp
+import Window
 
 DeviceCodeLimit :: [].{
 
@@ -104,8 +105,8 @@ DeviceCodeLimit :: [].{
 
 	## The tally at `now` from what the host keeps under its two keys: a
 	## fresh one, of no failures from `now`, when either is missing or a
-	## whole window has passed since it started. A clock that steps back
-	## keeps the tally, as `SignUpLimits` keeps its slots.
+	## whole window has passed since it started (`Window.has_ended`), so a
+	## clock that steps back keeps the tally.
 	tally_of : {
 		failures : { second : I64, status : [Found, Missing] },
 		since : { second : I64, status : [Found, Missing] },
@@ -116,7 +117,8 @@ DeviceCodeLimit :: [].{
 		match (failures.status, since.status) {
 			(Found, Found) => {
 				started = Timestamp.at_second(since.second)
-				if now.seconds_since(started).is_at_least(DeviceCodeLimit.window_seconds) {
+				window = Window.of({ started, length: DeviceCodeLimit.window_seconds })
+				if window.has_ended(now) {
 					fresh
 				} else {
 					{ failures: failures.second, since: started }

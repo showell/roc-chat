@@ -17,6 +17,7 @@
 import Seconds
 import Timestamp
 import Users
+import Window
 
 SignUpLimits :: [].{
 
@@ -61,22 +62,15 @@ SignUpLimits :: [].{
 
 	## The slot a GitHub sign-up at `now` takes, among `slots` in key order,
 	## each when its last sign-up was: the first never used, else the
-	## oldest, while that one is out of the window; else `DayFull`.
+	## oldest, while that one's window has ended; else `DayFull`.
 	slot_for_sign_up : List([NeverUsed, UsedAt(Timestamp)]), Timestamp -> Try(List(U8), [DayFull])
 	slot_for_sign_up = |slots, now| {
-		ages =
-			slots.map_with_index(
-				|slot, index|
-					match slot {
-						NeverUsed => { index, age: Never }
-						UsedAt(at) => { index, age: Ago(now.seconds_since(at)) }
-					},
-			)
-		match ages.first() {
+		uses = slots.map_with_index(|used, index| { index, used })
+		match uses.first() {
 			Err(ListWasEmpty) => crash "SignUpLimits.slot_for_sign_up: one slot a key, and some keys"
 			Ok(first) => {
-				oldest = ages.drop_first(1).fold(first, older_slot)
-				if is_out_of_window(oldest.age) {
+				oldest = uses.drop_first(1).fold(first, older_slot)
+				if is_free(oldest.used, now) {
 					Ok(SignUpLimits.slot_keys.get(oldest.index) ?? crash "SignUpLimits: one key a slot")
 				} else {
 					Err(DayFull)
@@ -86,32 +80,33 @@ SignUpLimits :: [].{
 	}
 }
 
-## Whether a slot of `age` is free: never used, or used a window ago or more.
-is_out_of_window : [Never, Ago(Seconds)] -> Bool
-is_out_of_window = |age|
-	match age {
-		Never => Bool.True
-		Ago(seconds) => seconds.is_at_least(SignUpLimits.github_sign_up_window)
+## Whether a slot `used` so is free at `now`: never used, or the window
+## its last sign-up started has ended.
+is_free : [NeverUsed, UsedAt(Timestamp)], Timestamp -> Bool
+is_free = |used, now|
+	match used {
+		NeverUsed => Bool.True
+		UsedAt(at) => Window.of({ started: at, length: SignUpLimits.github_sign_up_window }).has_ended(now)
 	}
 
-## Whether a slot of age `one` is strictly older than one of `other`, a slot
-## never used older than any used.
-is_older : [Never, Ago(Seconds)], [Never, Ago(Seconds)] -> Bool
+## Whether a slot used as `one` is strictly older than one used as `other`:
+## used before it, or never used while `other` was.
+is_older : [NeverUsed, UsedAt(Timestamp)], [NeverUsed, UsedAt(Timestamp)] -> Bool
 is_older = |one, other|
 	match (one, other) {
-		(Never, Never) => Bool.False
-		(Never, Ago(_)) => Bool.True
-		(Ago(_), Never) => Bool.False
-		(Ago(one_age), Ago(other_age)) => one_age.is_more_than(other_age)
+		(NeverUsed, NeverUsed) => Bool.False
+		(NeverUsed, UsedAt(_)) => Bool.True
+		(UsedAt(_), NeverUsed) => Bool.False
+		(UsedAt(one_at), UsedAt(other_at)) => one_at.seconds_since(other_at).is_negative()
 	}
 
-## A slot by its place among the keys, and how long ago it was used.
-SlotAge : { index : U64, age : [Never, Ago(Seconds)] }
+## A slot by its place among the keys, and when it was last used.
+SlotUse : { index : U64, used : [NeverUsed, UsedAt(Timestamp)] }
 
 ## Of `kept` and `slot`, the older; `kept` when they are as old.
-older_slot : SlotAge, SlotAge -> SlotAge
+older_slot : SlotUse, SlotUse -> SlotUse
 older_slot = |kept, slot|
-	if is_older(slot.age, kept.age) {
+	if is_older(slot.used, kept.used) {
 		slot
 	} else {
 		kept

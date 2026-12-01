@@ -25,6 +25,7 @@
 import pf.Host
 import Seconds
 import Timestamp
+import Window
 import UserId
 
 MessageRate :: [].{
@@ -54,8 +55,8 @@ MessageRate :: [].{
 
 	## The tally at `now` from what the host keeps under the two keys: a
 	## fresh one, of no messages from `now`, when either is missing or a
-	## whole window has passed since it started. A clock that steps back
-	## keeps the tally, as `SignUpLimits` keeps its slots.
+	## whole window has passed since it started (`Window.has_ended`), so a
+	## clock that steps back keeps the tally.
 	tally_of : {
 		count : { second : I64, status : [Found, Missing] },
 		since : { second : I64, status : [Found, Missing] },
@@ -66,7 +67,8 @@ MessageRate :: [].{
 		match (count.status, since.status) {
 			(Found, Found) => {
 				started = Timestamp.at_second(since.second)
-				if now.seconds_since(started).is_at_least(MessageRate.window_seconds) {
+				window = Window.of({ started, length: MessageRate.window_seconds })
+				if window.has_ended(now) {
 					fresh
 				} else {
 					{ count: count.second, since: started }
