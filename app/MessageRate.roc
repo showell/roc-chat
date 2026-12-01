@@ -67,7 +67,7 @@ MessageRate :: [].{
 		match (count.status, since.status) {
 			(Found, Found) => {
 				started = Timestamp.at_second(since.second)
-				window = Window.of({ started, length: MessageRate.window_seconds })
+				window = Window.of({ started, duration: MessageRate.window_seconds })
 				if window.has_ended(now) {
 					fresh
 				} else {

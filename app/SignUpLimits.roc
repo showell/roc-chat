@@ -87,7 +87,7 @@ is_free = |used, now|
 	match used {
 		NeverUsed => Bool.True
 		UsedAt(at) => {
-			window = Window.of({ started: at, length: SignUpLimits.github_sign_up_window })
+			window = Window.of({ started: at, duration: SignUpLimits.github_sign_up_window })
 			window.has_ended(now)
 		}
 	}
