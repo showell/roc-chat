@@ -364,11 +364,22 @@ is_head = |{ head, from_line, date_line }|
 
 # ── tests
 # The limit, at and around it: a file may hold exactly `most_bytes`.
+## A file 10 bytes short of the limit has room for 9 more.
 expect room({ held: Transcript.most_bytes - 10, adding: 9 }) == Fits
+
+## A file 10 bytes short of the limit has room for exactly 10 more.
 expect room({ held: Transcript.most_bytes - 10, adding: 10 }) == Fits
+
+## A file 10 bytes short of the limit has no room for 11 more.
 expect room({ held: Transcript.most_bytes - 10, adding: 11 }) == Overflows
+
+## An empty file has room for exactly the limit.
 expect room({ held: 0, adding: Transcript.most_bytes }) == Fits
+
+## An empty file has no room for one byte past the limit.
 expect room({ held: 0, adding: Transcript.most_bytes + 1 }) == Overflows
+
+## The limit is 16 MiB.
 expect Transcript.most_bytes == 16_777_216
 
 ## A file held at the top of a U64, one byte more: overflows, no crash.
