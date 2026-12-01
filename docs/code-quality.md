@@ -10,6 +10,8 @@ This is the standard the Roc code is held to. The general Roc rules are in `roc-
 
 Use Roc's types to make bad values impossible, rather than checking for them in many places. A message id is a `Message.Id`, made only by `first` and `next`, not a bare number. Give each domain number a nominal type, at the smallest integer that fits. Prefer an opaque type whose constructors enforce the rule over a comment that states it.
 
+A mutator of a type with a checked `from_stored` returns a `Try` whose tags include every `from_stored` refusal the mutator could cause, so no way in builds a value that reading it back would refuse. `Directory.add_member` refuses a member who is none of the users (`UnknownMember`), and `Users.remaining_without` refuses taking away the founder (`NoFounder`) or an agent's owner without the agent (`BadOwner`); each ends in the private `check_whole` its module's `from_stored` ends in.
+
 ## Small modules with one job
 
 Pure modules are small and easy to combine. Effects happen at the edges. A large module needs a reason not to be split; it's easier to combine modules than to split them. A tiny module is worth having when it keeps something opaque or decoupled: one module for each outside dependency (`Markdown` for roc-markdown) and one for each trust boundary (`TrustedHtml`, `SecureImageTag`).
