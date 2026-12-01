@@ -52,7 +52,7 @@ RecentStream :: [].{
 
 	## Where a Recent stream starts: from a second, the tiles of that second
 	## and after sent first, or live only, nothing sent first.
-	Start : [ResumeFrom(Timestamp), LiveOnly]
+	StreamStart : [ResumeFrom(Timestamp), LiveOnly]
 
 	## Where the reader's Recent stream starts: from the request's
 	## `Last-Event-ID` when it is sent, else from its query's `since`, else
@@ -60,7 +60,7 @@ RecentStream :: [].{
 	request_start : {
 		query : List(U8),
 		headers : List(Http.Header),
-	} -> Try(RecentStream.Start, [BadSince])
+	} -> Try(RecentStream.StreamStart, [BadSince])
 	request_start = |{ query, headers }|
 		match RequestHeader.header_value(headers, "last-event-id") {
 			Sent(id) => resume_from(id)
@@ -88,16 +88,16 @@ RecentStream :: [].{
 			.keep_if(|tile| is_dated_since(tile, since))
 			.sort_with(|one, other| DateTime.compare(one.time, other.time))
 
-	## `viewer`'s Recent stream: the tiles of `catch_up` first, then each
+	## `viewer`'s Recent stream: `first_tiles`, then each
 	## tile `publish!` sends them, and what is sent to the viewer alone
 	## (`Presence.viewer_stream_key`), the top bar's notices among it, as
 	## Gopher Chat's Recent page heard its notify stream.
-	response : { viewer : UserId, catch_up : List(RecentFeed.Tile) } -> Http.Response
-	response = |{ viewer, catch_up }|
+	response : { viewer : UserId, first_tiles : List(RecentFeed.Tile) } -> Http.Response
+	response = |{ viewer, first_tiles }|
 		HttpAnswer.stream({
 			keys: [RecentStream.bus_key(viewer), Presence.viewer_stream_key(viewer)],
 			holder: StreamHolder.user(viewer),
-			backlog: catch_up.join_map(RecentStream.frame),
+			backlog: first_tiles.join_map(RecentStream.frame),
 		})
 
 	## The event that carries `tile`: `tile`, its id its message's second,
@@ -192,7 +192,7 @@ is_dated_since = |tile, since|
 	tile.time.to_timestamp().to_seconds_since_epoch() >= since.to_seconds_since_epoch()
 
 ## A stream resumed from the second `bytes` spell (`second_of`).
-resume_from : List(U8) -> Try(RecentStream.Start, [BadSince])
+resume_from : List(U8) -> Try(RecentStream.StreamStart, [BadSince])
 resume_from = |bytes| second_of(bytes).map_ok(|since| ResumeFrom(since))
 
 ## The second `bytes` spell: `0`, or the digits of a later second a time
@@ -267,7 +267,7 @@ expect RecentStream.bus_key(UserId.chat_owner) == "/recent/1".to_utf8()
 ## A stream that catches up no tiles, a live-only one among them, sends
 ## nothing first, and is held on the viewer's Recent key and their own.
 expect {
-	response = RecentStream.response({ viewer: UserId.chat_owner, catch_up: [] })
+	response = RecentStream.response({ viewer: UserId.chat_owner, first_tiles: [] })
 	response.kind == Stream
 		and response.body == []
 		and response.stream_keys == ["/recent/1".to_utf8(), "/viewers/1".to_utf8()]
@@ -289,7 +289,7 @@ expect
 
 ## Where a request with `query` and `headers` (name, value) starts its
 ## stream.
-since_by : Str, List((Str, Str)) -> Try(RecentStream.Start, _)
+since_by : Str, List((Str, Str)) -> Try(RecentStream.StreamStart, _)
 since_by = |query, headers|
 	RecentStream.request_start({
 		query: query.to_utf8(),
@@ -367,7 +367,7 @@ expect {
 	})
 	body = RecentStream.response({
 		viewer: UserId.chat_owner,
-		catch_up: RecentStream.tiles_since(
+		first_tiles: RecentStream.tiles_since(
 			[landed_between, newest_on_page, on_page],
 			Timestamp.at_second(100),
 		),

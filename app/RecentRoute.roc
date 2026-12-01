@@ -65,14 +65,14 @@ RecentRoute :: [].{
 					PageKit.notice({ title: "Bad stream", text: RecentStream.bad_since_words }),
 				)
 			(Ok(reader), Ok(LiveOnly)) =>
-				RecentStream.response({ viewer: reader.as_user().id(), catch_up: [] })
+				RecentStream.response({ viewer: reader.as_user().id(), first_tiles: [] })
 			(Ok(reader), Ok(ResumeFrom(since))) =>
 				answer_with_tiles!({
 					acting,
 					directory,
 					answer: |tiles| RecentStream.response({
 						viewer: reader.as_user().id(),
-						catch_up: RecentStream.tiles_since(tiles, since),
+						first_tiles: RecentStream.tiles_since(tiles, since),
 					}),
 				})
 		}
