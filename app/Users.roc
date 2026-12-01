@@ -144,7 +144,8 @@ Users :: { all_users : List(Users.User), next : [Next(UserId), Full] }.{
 	## founder, a human with id 1 (`NoFounder`); when two users have one id
 	## (`IdTaken`, naming it); when an id is at or past the counter
 	## (`CounterBehind`); or when an agent's owner is no human among them
-	## (`BadOwner`).
+	## (`BadOwner`). The founder and the owners are checked by `check_whole`,
+	## as `remaining_without` checks them too.
 	from_stored : { counter : List(U8), accounts : List(Users.AccountFacts) } -> Try(
 		Users,
 		[
@@ -160,29 +161,13 @@ Users :: { all_users : List(Users.User), next : [Next(UserId), Full] }.{
 		next = next_from_counter(counter)?
 		all = accounts.sort_with(|a, b| UserId.compare(a.id, b.id)).map_try(user_from_stored)?
 		each_id_once(all)?
-		founder_is_human =
-			match all.first() {
-				Ok(first) => first.id() == UserId.chat_owner and first.role() == Human
-				Err(ListWasEmpty) => Bool.False
-			}
-		if !founder_is_human {
-			Err(NoFounder)
-		} else {
-			match (next, all.last()) {
-				(
-					Next(id),
-					Ok(latest),
-				) if UserId.compare(latest.id(), id) != Before => Err(CounterBehind)
-				_ => {
-					humans = Set.from_list(
-						all.keep_if(|each| each.role() == Human).map(|each| each.id()),
-					)
-					match all.find_first(|each| !has_human_owner(humans, each)) {
-						Ok(stray) => Err(BadOwner(stray.id()))
-						Err(NotFound) => Ok(Users.({ all_users: all, next }))
-					}
-				}
-			}
+		check_founder(all)?
+		match (next, all.last()) {
+			(
+				Next(id),
+				Ok(latest),
+			) if UserId.compare(latest.id(), id) != Before => Err(CounterBehind)
+			_ => check_whole(Users.({ all_users: all, next }))
 		}
 	}
 
@@ -265,14 +250,19 @@ Users :: { all_users : List(Users.User), next : [Next(UserId), Full] }.{
 	}
 
 	## The users without those whose ids are `ids`. The counter stays as it
-	## is, so no id is given twice.
-	without : Users, List(UserId) -> Users
-	without = |Users.(users), ids|
-		Users.(
-			{
-				..users,
-				all_users: users.all_users.drop_if(|held_user| ids.contains(held_user.id())),
-			},
+	## is, so no id is given twice. Refused as `from_stored` refuses the
+	## files it would leave (`check_whole`): when the founder is among them
+	## (`NoFounder`), or an agent's owner is and the agent is not
+	## (`BadOwner`, naming the agent).
+	remaining_without : Users, List(UserId) -> Try(Users, [NoFounder, BadOwner(UserId)])
+	remaining_without = |Users.(users), ids|
+		check_whole(
+			Users.(
+				{
+					..users,
+					all_users: users.all_users.drop_if(|held_user| ids.contains(held_user.id())),
+				},
+			),
 		)
 
 	## Every user, in id order.
@@ -304,6 +294,31 @@ next_from_counter = |bytes| {
 		}
 	}
 }
+
+## `users`, unless they break what `from_stored` holds every users' files
+## to beyond their ids: a founder, a human with id 1 (`NoFounder`), and
+## every agent's owner a human among them (`BadOwner`, naming the agent).
+## `from_stored` and every way that takes users away (`remaining_without`)
+## end here.
+check_whole : Users -> Try(Users, [NoFounder, BadOwner(UserId)])
+check_whole = |users| {
+	all = users.to_list()
+	check_founder(all)?
+	humans = Set.from_list(all.keep_if(|each| each.role() == Human).map(|each| each.id()))
+	match all.find_first(|each| !has_human_owner(humans, each)) {
+		Ok(stray) => Err(BadOwner(stray.id()))
+		Err(NotFound) => Ok(users)
+	}
+}
+
+## Nothing, when the first of `users_by_id`, held in id order, is the
+## founder, a human with id 1; else `NoFounder`.
+check_founder : List(Users.User) -> Try({}, [NoFounder])
+check_founder = |users_by_id|
+	match users_by_id.first() {
+		Ok(first) if first.id() == UserId.chat_owner and first.role() == Human => Ok({})
+		_ => Err(NoFounder)
+	}
 
 ## The user an account's facts make.
 user_from_stored : Users.AccountFacts -> Try(Users.User, [BadName(UserId), BadOwner(UserId)])

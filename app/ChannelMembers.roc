@@ -92,7 +92,9 @@ ChannelMembers :: [].{
 	}
 
 	## `directory` with the user `member` added to the channel `channel` by
-	## `acting`, and the channel as it is after; or why not.
+	## `acting`, and the channel as it is after; or why not. A member the
+	## directory holds no user for is `NoSuchUser`, whether the users or the
+	## directory (`UnknownMember`) says so.
 	add : Directory,
 	{
 		acting : SignedIn,
@@ -112,7 +114,15 @@ ChannelMembers :: [].{
 	add = |directory, { acting, channel, member }| {
 		admin = ChannelMembers.admin_of(acting)?
 		user = directory.users().user(member)?
-		changed = directory.add_member({ by: admin, channel, member: user })?
+		changed =
+			directory.add_member({ by: admin, channel, member: user }).map_err(
+				|refused|
+					match refused {
+						NoSuchChannel => NoSuchChannel
+						AlreadyMember => AlreadyMember
+						UnknownMember(_) => NoSuchUser
+					},
+			)?
 		Ok(change_of(changed, channel))
 	}
 

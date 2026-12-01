@@ -134,7 +134,7 @@ expect {
 # A user left out is found no more, and the users around them still are.
 expect {
 	gone = id_after_steve(2)
-	thinner = Sample.crowded_directory(5).users().without([gone])
+	thinner = Sample.crowded_directory(5).users().remaining_without([gone]) ?? crash "UsersSpec: a filler owns no agent"
 	thinner.user(gone)
 		== Err(NoSuchUser)
 		and thinner.to_list().len()

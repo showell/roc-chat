@@ -206,6 +206,43 @@ expect {
 		== Err(AlreadyMember)
 }
 
+# A member who is no user of the directory is refused as `from_stored`
+# refuses them (`UnknownMember`, naming the channel): a filler of the
+# crowded sample is id 4, which the sample doesn't hold.
+expect {
+	stranger =
+		Sample.crowded_directory(1).users().user(UserId.from_str("4") ?? crash "DirectorySpec: an id")
+			?? crash "DirectorySpec: the crowded sample has id 4"
+	with_plans.add_member({
+		by: admin,
+		channel: channel_name("plans"),
+		member: stranger,
+	})
+		== Err(UnknownMember(channel_name("plans")))
+}
+
+## The sample directory with Helper (4), Apoorva's agent.
+with_apoorvas_agent : Directory
+with_apoorvas_agent =
+	(Sample.directory.add_agent({ name: Sample.name("Helper"), owner: Sample.human("Apoorva") }) ?? crash "DirectorySpec: Helper's name is free")
+		.directory
+
+# Releasing the founder, or an agent's owner, is refused as `Users.from_stored`
+# refuses the files it would leave: no founder (`NoFounder`), and an agent
+# whose owner is no human (`BadOwner`, naming the agent).
+expect
+	Sample.directory.release_humans([Sample.human("Steve")]).map_ok(|_| {})
+		== Err(NoFounder)
+expect
+	with_apoorvas_agent.release_humans([Sample.human("Apoorva")]).map_ok(|_| {})
+		== Err(BadOwner(UserId.from_str("4") ?? crash "DirectorySpec: an id"))
+# Releasing a human who owns no agent leaves the rest whole.
+expect
+	Sample.directory.release_humans([Sample.human("Apoorva")]).map_ok(
+		|released| released.directory.users().to_list().map(|user| user.id().to_str()),
+	)
+		== Ok(["1", "3"])
+
 ## The place `named` names in `with_plans`, as its folder's name, or why
 ## there is none.
 place_named : [Channel(ChannelName), Dm(UserPair)] -> Try(Str, [NoSuchChannel, NoSuchHuman])

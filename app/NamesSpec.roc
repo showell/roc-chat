@@ -214,7 +214,8 @@ expect {
 	with_zoe = chat.add_new_human(Sample.name("Zoe")) ?? crash "NamesSpec: Zoe's name is free"
 	zoe = with_zoe.user.as_human() ?? crash "NamesSpec: Zoe is a human"
 	before = with_zoe.directory.check_new_human_name({ name: Sample.name("Zoë"), leaving: NoOne })
-	released = with_zoe.directory.release_humans([zoe])
+	released =
+		with_zoe.directory.release_humans([zoe]) ?? crash "NamesSpec: Zoe is neither the founder nor an owner"
 	before
 		== Err(NameTooClose)
 		and with_zoe.directory.humans_alike_list(Sample.name("ZOË")) == [zoe]
@@ -241,7 +242,7 @@ expect {
 	with_zoe = chat.add_new_human(Sample.name("Zoe")) ?? crash "NamesSpec: Zoe's name is free"
 	lapsed = with_zoe.user.as_human() ?? crash "NamesSpec: Zoe is a human"
 	both = (with_zoe.directory.add_human(Sample.name("Zoé")) ?? crash "NamesSpec: a free key").directory
-	released = both.release_humans([lapsed])
+	released = both.release_humans([lapsed]) ?? crash "NamesSpec: Zoe is neither the founder nor an owner"
 	both.humans_alike_list(Sample.name("Zoe")).len() == 2
 		and released.directory.check_new_human_name({
 			name: Sample.name("Zoe"),

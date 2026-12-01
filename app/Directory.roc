@@ -4,8 +4,11 @@
 ## `NameTaken`, so a directory holding two names that differ only in case
 ## can't be built.
 ##
-## The directory checks names and nothing else. What each kind keeps besides
-## its name (ids and owners, members) is checked by `Users` and `Channels`.
+## The directory checks names, and that every channel's member is one of
+## its users (`check_whole`, which `from_stored` and every way that adds a
+## member or takes a user away end in). What each kind keeps besides
+## (ids, the founder and owners, members) is checked by `Users` and
+## `Channels`. So no way in builds a directory `from_stored` would refuse.
 ## It also finds the place a channel's name or a DM's pair names (`place`),
 ## since only the directory knows which channels and humans exist.
 import Admin
@@ -176,34 +179,32 @@ Directory :: {
 	## The directory without the humans `released`, whose names are free
 	## again, and every channel that held one of them, without them, for the
 	## caller to write. Only an invited human who never joined is released
-	## (`LapsedInvitee`); the caller decides that. Releasing makes ids
+	## (`LapsedInvitee`); the caller decides that. Refused as `from_stored`
+	## refuses what it would leave: the founder released (`NoFounder`), or
+	## an agent's owner without the agent (`BadOwner`, naming the agent);
+	## and, through `check_whole`, a channel left naming a member who is no
+	## user (`UnknownMember`), which taking them out of every channel first
+	## rules out. Releasing makes ids
 	## disappear from the directory, which nothing did before: a channel's
 	## members written from a directory read before a release would name a
 	## member who is no user, and the chat would refuse to read its
 	## directory. So any future point that lets the turn go between reading
 	## the directory and writing members needs review.
 	release_humans : Directory,
-	List(Users.Human) -> {
-		directory : Directory,
-		changed : List(Channels.Channel),
-	}
+	List(Users.Human) -> Try(
+		{ directory : Directory, changed : List(Channels.Channel) },
+		[NoFounder, BadOwner(UserId), UnknownMember(ChannelName)],
+	)
 	release_humans = |Directory.(directory), released| {
 		ids = released.map(|human| human.id())
+		remaining = directory.users.remaining_without(ids)?
 		left = directory.channels.members_removed(ids)
 		keys = released.fold(
 			directory.keys,
 			|held, human| held.remove(human.as_user().name().key()),
 		)
-		{
-			directory: Directory.(
-				{
-					users: directory.users.without(ids),
-					channels: left.channels,
-					keys,
-				},
-			),
-			changed: left.changed,
-		}
+		kept = check_whole({ users: remaining, channels: left.channels, keys })?
+		Ok({ directory: kept, changed: left.changed })
 	}
 
 	## The directory with an empty channel named `name`, created by an
@@ -223,11 +224,17 @@ Directory :: {
 	}
 
 	## The directory with a member added to a channel, as
-	## `Channels.add_member` adds them.
-	add_member : Directory, Channels.MemberChange -> Try(Directory, [NoSuchChannel, AlreadyMember])
+	## `Channels.add_member` adds them; unless the member is none of its
+	## users, as `from_stored` refuses them (`UnknownMember`, naming the
+	## channel, through `check_whole`).
+	add_member : Directory,
+	Channels.MemberChange -> Try(
+		Directory,
+		[NoSuchChannel, AlreadyMember, UnknownMember(ChannelName)],
+	)
 	add_member = |Directory.(directory), change| {
 		changed = directory.channels.add_member(change)?
-		Ok(Directory.({ ..directory, channels: changed }))
+		check_whole({ ..directory, channels: changed })
 	}
 
 	## The directory with a member removed from a channel, as
@@ -287,16 +294,7 @@ Directory :: {
 		if keys.len() != all_keys.len() {
 			Err(NameTaken)
 		} else {
-			ids = Set.from_list(stored_users.to_list().map(|user| user.id()))
-			match stored_channels.to_list().find_first(
-				|channel| !channel.members().all(|id| ids.contains(id)),
-			) {
-				Ok(stray) => Err(UnknownMember(stray.name()))
-				Err(NotFound) => {
-					held = { users: stored_users, channels: stored_channels, keys }
-					Ok(Directory.(held))
-				}
-			}
+			check_whole({ users: stored_users, channels: stored_channels, keys })
 		}
 	}
 
@@ -317,6 +315,24 @@ Directory :: {
 	channels = |Directory.(directory)| directory.channels
 
 	is_eq : _
+}
+
+## The directory `held` makes, unless a channel has a member who is none
+## of its users (`UnknownMember`, naming the first such channel).
+## `from_stored` ends here, and so does every way that adds a member or
+## takes a user away, so none builds a directory it would refuse.
+check_whole : {
+	users : Users,
+	channels : Channels,
+	keys : Set(Name.Key),
+} -> Try(Directory, [UnknownMember(ChannelName)])
+check_whole = |held| {
+	ids = Set.from_list(held.users.to_list().map(|user| user.id()))
+	is_stray = |channel| !channel.members().all(|id| ids.contains(id))
+	match held.channels.to_list().find_first(is_stray) {
+		Ok(stray) => Err(UnknownMember(stray.name()))
+		Err(NotFound) => Ok(Directory.(held))
+	}
 }
 
 ## The directory holding `grown`'s users, and the user who joined them;

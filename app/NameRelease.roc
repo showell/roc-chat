@@ -8,7 +8,9 @@
 ## human whose name looks like the one asked for
 ## (`Directory.humans_alike_list`) that is a lapsed invitee is released from
 ## the directory (`Directory.release_humans`, pure), and only when the name
-## then passes `Directory.check_new_human_name`; else nothing is planned. The
+## then passes `Directory.check_new_human_name`; else nothing is planned. A
+## lapsed invitee is never the founder nor an agent's owner, so the
+## directory's refusal of either can't come, and crashes, naming why. The
 ## caller judges its request against the planned directory, and only once the
 ## request is sure to make its account calls `write_release!`, before the
 ## account's own writes. So a request refused for any reason (a GitHub id
@@ -76,7 +78,16 @@ NameRelease :: [].{
 		if $lapsed.is_empty() {
 			Ok(nothing)
 		} else {
-			released = directory.release_humans($lapsed)
+			released =
+				match directory.release_humans($lapsed) {
+					Ok(done) => done
+					Err(NoFounder) =>
+						crash "NameRelease.plan_release!: a lapsed invitee was invited, and the founder never is"
+					Err(BadOwner(_)) =>
+						crash "NameRelease.plan_release!: a lapsed invitee never signed in, so owns no agent"
+					Err(UnknownMember(_)) =>
+						crash "NameRelease.plan_release!: a release takes the released out of every channel"
+				}
 			match released.directory.check_new_human_name({ name, leaving }) {
 				Err(_) => Ok(nothing)
 				Ok({}) =>
