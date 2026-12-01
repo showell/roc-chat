@@ -285,10 +285,12 @@ latest_from_record = |written|
 	}
 
 ## Whether `adding` bytes fit after the `held` bytes a file holds, at most
-## `most_bytes` in all.
+## `most_bytes` in all. It never adds, so no sum past the top of a U64
+## crashes it: a `held` already past the limit overflows, and otherwise
+## `adding` fits when it is at most the room left.
 room : { held : U64, adding : U64 } -> [Fits, Overflows]
 room = |{ held, adding }|
-	if held + adding <= Transcript.most_bytes {
+	if held <= Transcript.most_bytes and adding <= Transcript.most_bytes - held {
 		Fits
 	} else {
 		Overflows
@@ -368,3 +370,15 @@ expect room({ held: Transcript.most_bytes - 10, adding: 11 }) == Overflows
 expect room({ held: 0, adding: Transcript.most_bytes }) == Fits
 expect room({ held: 0, adding: Transcript.most_bytes + 1 }) == Overflows
 expect Transcript.most_bytes == 16_777_216
+
+## A file held at the top of a U64, one byte more: overflows, no crash.
+expect room({ held: U64.highest, adding: 1 }) == Overflows
+
+## One byte held, the top of a U64 more: overflows, no crash.
+expect room({ held: 1, adding: U64.highest }) == Overflows
+
+## The top of a U64 held and the same again: overflows, no crash.
+expect room({ held: U64.highest, adding: U64.highest }) == Overflows
+
+## A file already past the limit has no room, even for nothing.
+expect room({ held: Transcript.most_bytes + 1, adding: 0 }) == Overflows
