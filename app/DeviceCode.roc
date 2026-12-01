@@ -243,12 +243,13 @@ DeviceCode :: {
 			|candidate| candidate.verdict == Matches and candidate.record.is_redeemable_at(now),
 		).map_err(|NotFound| NoMatch)
 
-	## The redemption at `now` of `found`, the record whose HMAC matched,
-	## when it is live, `now` is within its life, and the host's verdict on
-	## its owner's material now, `material_verdict`, is that it is unchanged; checked
-	## before the record is spent. Anything else, a spent, cancelled or
-	## expired record or changed material, is the one `NoMatch`, so a refusal
-	## says nothing of why.
+	## The redemption at `now` of `found`, when the host's verdict on the
+	## typed code is that its HMAC matched, the record is live, `now` is
+	## within its life, and the host's verdict on its owner's material now,
+	## `material_verdict`, is that it is unchanged; checked before the record
+	## is spent. Anything else, a code that didn't match, a spent, cancelled
+	## or expired record or changed material, is the one `NoMatch`, so a
+	## refusal says nothing of why.
 	redeem : {
 		found : DeviceCode.Found,
 		material_verdict : [DoesNotMatch, Matches],
@@ -257,8 +258,8 @@ DeviceCode :: {
 	redeem = |{ found, material_verdict, now }| {
 		DeviceCode.(record) = found.record
 		lifetime = { from: record.created, until: record.expires }
-		match (record.state, material_verdict) {
-			(Live, Matches) if now.is_during(lifetime) => {
+		match (found.verdict, record.state, material_verdict) {
+			(Matches, Live, Matches) if now.is_during(lifetime) => {
 				spent = DeviceCode.({ ..record, state: Spent(now) })
 				Ok(DeviceCode.Redemption.({ owner: found.owner, spent }))
 			}

@@ -200,6 +200,16 @@ expect record.cancel().cancel() == record.cancel()
 # as an expired, spent or cancelled one.
 expect unmatched_at(record, 1_000_001) == Err(NoMatch)
 expect DeviceCode.matching_candidate([], made_at) == Err(NoMatch)
+
+## A record whose HMAC didn't match is refused by `redeem` itself, live and
+## within its life, even handed over without `matching_candidate`.
+expect
+	DeviceCode.redeem({
+		found: { owner: steve, record, verdict: DoesNotMatch },
+		material_verdict: Matches,
+		now: made_at,
+	})
+		== Err(NoMatch)
 # Only a record that may redeem now is a match: a spent, cancelled or
 # expired record whose HMAC matches the typed code never hides a live one
 # that matches too, and alone is no match.
