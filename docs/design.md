@@ -168,7 +168,9 @@ Anything marked **open** we haven't settled yet.
 - **Live updates are Server-Sent Events (Steve, 2026-11-21: "SSE because it's the right tool for the job").**
   A stream is plain HTTP: a `GET` answered with `text/event-stream` and held open.
   The browser's `EventSource` reconnects by itself and sends the id of the last event it saw (`Last-Event-ID`), so a conversation's stream sends only what was missed (`ConversationStream`).
-  Recent's stream is live only (`RecentStream`): a Recent page that reconnects hears new messages, and is not sent the ones it missed.
+  Recent's stream does the same by the second (`RecentStream`): the page opens it from the second of its newest tile (`?since=<second>`, seconds since 1970, `0` for a page of no tiles), and it first sends the tile of each conversation whose last message is dated at or after that second, oldest first, then goes live; each tile's id is its message's second, so a page that reconnects says the last one it saw (`Last-Event-ID`, which wins) and is sent what it missed.
+  So a message posted between the page and the opening of its stream is never lost: the Roc runs one call at a time, and a message is dated as its call runs, so it is dated at or after the page's newest tile (unless the host's clock is set back).
+  A tile of that very second may come twice; the page leaves one it already shows as it is (app/recent.js).
   It fits a Roc that runs one call at a time: a post is an ordinary request, the host holds the stream outside the Roc call, and the bus feeds it the frames a later call publishes (docs/platform.md, "HTTP, with no routing").
   The host stays small, with no second protocol and no connection to upgrade.
   The traffic is mostly the server's to its readers, the one direction SSE carries.
