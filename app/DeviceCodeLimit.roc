@@ -103,8 +103,9 @@ DeviceCodeLimit :: [].{
 	Tally : { failures : I64, since : Timestamp }
 
 	## The tally at `now` from what the host keeps under its two keys: a
-	## fresh one, of no failures from `now`, when either is missing or the
-	## window has ended.
+	## fresh one, of no failures from `now`, when either is missing or a
+	## whole window has passed since it started. A clock that steps back
+	## keeps the tally, as `SignUpLimits` keeps its slots.
 	tally_of : {
 		failures : { second : I64, status : [Found, Missing] },
 		since : { second : I64, status : [Found, Missing] },
@@ -115,11 +116,10 @@ DeviceCodeLimit :: [].{
 		match (failures.status, since.status) {
 			(Found, Found) => {
 				started = Timestamp.at_second(since.second)
-				window = { from: started, until: started.plus(DeviceCodeLimit.window_seconds) }
-				if now.is_during(window) {
-					{ failures: failures.second, since: started }
-				} else {
+				if now.seconds_since(started).is_at_least(DeviceCodeLimit.window_seconds) {
 					fresh
+				} else {
+					{ failures: failures.second, since: started }
 				}
 			}
 			(Found, Missing) | (Missing, Found) | (Missing, Missing) => fresh

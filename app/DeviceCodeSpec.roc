@@ -375,6 +375,17 @@ expect {
 		and DeviceCodeLimit.tally_of({ ..both_kept, failures: missing }) == fresh_at(1_100)
 		and DeviceCodeLimit.tally_of({ ..both_kept, since: missing }) == fresh_at(1_100)
 }
+
+## A clock that steps back keeps the tally, so a locked form stays locked.
+expect {
+	tally = DeviceCodeLimit.tally_of({
+		failures: { second: 10, status: Found },
+		since: { second: 5_000, status: Found },
+		now: Timestamp.at_second(4_999),
+	})
+	tally == { failures: 10, since: Timestamp.at_second(5_000) }
+		and DeviceCodeLimit.is_locked(tally, DeviceCodeLimit.client_most)
+}
 # A client's bucket: the first 12 bits of its prefix's HMAC, one of 4,096;
 # `local` with none and `repeated` with two; each tally has keys of its own.
 ## A client's bucket is the first 3 hex digits of its prefix's HMAC.
