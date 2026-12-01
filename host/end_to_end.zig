@@ -2045,8 +2045,16 @@ fn recentSteps(a: std.mem.Allocator, io: Io, port: u16, t: Steps, who: struct { 
     try t.check("Recent's stream, opened from its page's second after a message landed between the two, sends that message's tile first; a reconnect's Last-Event-ID wins over the query, and sends it again", posted_between.status == 201 and resumed.isEventStream() and
         has(caught, "\nevent: tile\ndata: <a class=\"recent-tile\" href=\"" ++ channel_url ++ "\">") and has(caught, "Posted between") and
         reconnected.isEventStream() and std.mem.eql(u8, again, caught));
-    const unplaced = try getAs(a, io, port, steve_session, "/chat/recent/stream");
-    try t.check("Recent's stream that names no second it opens from is a 400, saying so", unplaced.status == 400 and has(unplaced.body, "The stream names no second its page stands at"));
+    // A page left open across a deploy reconnects naming no second: its
+    // stream opens live only, sending nothing first ("Posted between" is
+    // not caught up), then the next post's tile: Steve's, in his own DM's
+    // topic, a word no later step searches for, so no later count moves.
+    var unplaced = try Stream.openWith(a, io, port, "/chat/recent/stream", "");
+    defer unplaced.close();
+    const posted_live = try postAs(a, io, port, steve_session, self_notes ++ "/send", "markdown=Zyxwv");
+    const heard = try unplaced.expectEvent("id: ", &.{ "event: topic-added\n", "event: message-notice\n" });
+    try t.check("Recent's stream that names no second it opens from opens live only: no tile first, then the next post's", posted_live.status == 201 and unplaced.isEventStream() and
+        has(heard, "Zyxwv") and !has(heard, "Posted between"));
     try searchSteps(a, io, port, t, .{ .tam = who.tam, .uma = who.uma, .dm_plans = dm_plans });
 }
 

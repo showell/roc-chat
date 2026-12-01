@@ -45,10 +45,11 @@ RecentRoute :: [].{
 				),
 		})
 
-	## A GET of Recent's stream, for `acting`, from the second the request
-	## names (`query` and `headers`, read by `RecentStream.request_since`):
-	## the tiles of that second and after, then each tile
-	## `RecentStream.publish!` sends them.
+	## A GET of Recent's stream, for `acting`, from where the request starts
+	## it (`query` and `headers`, read by `RecentStream.request_start`): from
+	## a second, the tiles of that second and after, then each tile
+	## `RecentStream.publish!` sends them; or, naming no second, live only,
+	## as a page left open across a deploy reconnects, reading no tiles.
 	open_stream! : {
 		acting : SignedIn,
 		directory : Directory,
@@ -56,21 +57,22 @@ RecentRoute :: [].{
 		headers : List(Http.Header),
 	} => Http.Response
 	open_stream! = |{ acting, directory, query, headers }|
-		match (acting.human_in_session(), RecentStream.request_since({ query, headers })) {
+		match (acting.human_in_session(), RecentStream.request_start({ query, headers })) {
 			(Err(_), _) => key_refusal
-			(Ok(_), Err(why)) =>
+			(Ok(_), Err(BadSince)) =>
 				HttpAnswer.page(
 					400,
-					PageKit.notice({ title: "Bad stream", text: RecentStream.since_refusal_words(why) }),
+					PageKit.notice({ title: "Bad stream", text: RecentStream.bad_since_words }),
 				)
-			(Ok(reader), Ok(since)) =>
+			(Ok(reader), Ok(LiveOnly)) =>
+				RecentStream.response({ viewer: reader.as_user().id(), catch_up: [] })
+			(Ok(reader), Ok(ResumeFrom(since))) =>
 				answer_with_tiles!({
 					acting,
 					directory,
 					answer: |tiles| RecentStream.response({
 						viewer: reader.as_user().id(),
-						tiles,
-						since,
+						catch_up: RecentStream.tiles_since(tiles, since),
 					}),
 				})
 		}

@@ -21,7 +21,9 @@
 ## it already holds as it is. The Roc runs one call at a time and a message
 ## is dated by the clock as its call runs, so every message posted after the
 ## page is dated at or after its newest tile, unless the host's clock is
-## set back.
+## set back. A stream that names no second, as a page left open across a
+## deploy reconnects, opens live only (`LiveOnly`), rather than being
+## refused: it misses what was posted while it was away, and keeps running.
 import pf.Host
 import pf.Http
 import Ascii
@@ -48,55 +50,54 @@ RecentStream :: [].{
 	bus_key : UserId -> List(U8)
 	bus_key = |viewer| "/recent/${viewer.to_str()}".to_utf8()
 
-	## The second the reader's Recent stands at: the request's
-	## `Last-Event-ID` when it is sent, else its query's `since`; or why
-	## neither names one.
-	request_since : {
+	## Where a Recent stream starts: from a second, the tiles of that second
+	## and after sent first, or live only, nothing sent first.
+	Start : [ResumeFrom(Timestamp), LiveOnly]
+
+	## Where the reader's Recent stream starts: from the request's
+	## `Last-Event-ID` when it is sent, else from its query's `since`, else
+	## live only; or `BadSince` when the second named is not one.
+	request_start : {
 		query : List(U8),
 		headers : List(Http.Header),
-	} -> Try(Timestamp, [NoSince, BadSince])
-	request_since = |{ query, headers }|
+	} -> Try(RecentStream.Start, [BadSince])
+	request_start = |{ query, headers }|
 		match RequestHeader.header_value(headers, "last-event-id") {
-			Sent(id) => second_of(id)
+			Sent(id) => resume_from(id)
 			Repeated => Err(BadSince)
 			Unsent =>
 				if query.is_empty() {
-					Err(NoSince)
+					Ok(LiveOnly)
 				} else if query.starts_with(since_prefix) {
-					second_of(query.drop_first(since_prefix.len()))
+					resume_from(query.drop_first(since_prefix.len()))
 				} else {
 					Err(BadSince)
 				}
 		}
 
-	## Why a stream names no second, in words.
-	since_refusal_words : [NoSince, BadSince] -> Str
-	since_refusal_words = |why|
-		match why {
-			NoSince =>
-				"The stream names no second its page stands at: `?since=<second>`, or a Last-Event-ID."
-			BadSince =>
-				"The stream's second is not one: the seconds since 1970 in digits, with no leading 0."
-		}
+	## Why a stream's second is refused, in words.
+	bad_since_words : Str
+	bad_since_words =
+		"The stream's second is not one: the seconds since 1970 in digits, with no leading 0."
 
-	## `viewer`'s Recent stream: the tile of each of `tiles` whose message is
-	## dated at or after `since`, oldest first, then each tile `publish!`
-	## sends them, and what is sent to the viewer alone
+	## The tile of each of `tiles` whose message is dated at or after
+	## `since`, oldest first: what a stream resumed from `since` sends first.
+	tiles_since : List(RecentFeed.Tile), Timestamp -> List(RecentFeed.Tile)
+	tiles_since = |tiles, since|
+		tiles
+			.keep_if(|tile| is_dated_since(tile, since))
+			.sort_with(|one, other| DateTime.compare(one.time, other.time))
+
+	## `viewer`'s Recent stream: the tiles of `catch_up` first, then each
+	## tile `publish!` sends them, and what is sent to the viewer alone
 	## (`Presence.viewer_stream_key`), the top bar's notices among it, as
 	## Gopher Chat's Recent page heard its notify stream.
-	response : {
-		viewer : UserId,
-		tiles : List(RecentFeed.Tile),
-		since : Timestamp,
-	} -> Http.Response
-	response = |{ viewer, tiles, since }|
+	response : { viewer : UserId, catch_up : List(RecentFeed.Tile) } -> Http.Response
+	response = |{ viewer, catch_up }|
 		HttpAnswer.stream({
 			keys: [RecentStream.bus_key(viewer), Presence.viewer_stream_key(viewer)],
 			holder: StreamHolder.user(viewer),
-			backlog: tiles
-				.keep_if(|tile| is_dated_since(tile, since))
-				.sort_with(|one, other| DateTime.compare(one.time, other.time))
-				.join_map(RecentStream.frame),
+			backlog: catch_up.join_map(RecentStream.frame),
 		})
 
 	## The event that carries `tile`: `tile`, its id its message's second,
@@ -190,6 +191,10 @@ is_dated_since : RecentFeed.Tile, Timestamp -> Bool
 is_dated_since = |tile, since|
 	tile.time.to_timestamp().to_seconds_since_epoch() >= since.to_seconds_since_epoch()
 
+## A stream resumed from the second `bytes` spell (`second_of`).
+resume_from : List(U8) -> Try(RecentStream.Start, [BadSince])
+resume_from = |bytes| second_of(bytes).map_ok(|since| ResumeFrom(since))
+
 ## The second `bytes` spell: `0`, or the digits of a later second a time
 ## can name, with no leading `0`, so a second has one spelling.
 second_of : List(U8) -> Try(Timestamp, [BadSince])
@@ -259,14 +264,10 @@ expect sent_to("/chat/dm/1_1/plans", "Steve") == "Steve You"
 ## Each viewer's bus key.
 expect RecentStream.bus_key(UserId.chat_owner) == "/recent/1".to_utf8()
 
-## A stream of no tiles sends nothing first, and is held on the viewer's
-## Recent key and their own.
+## A stream that catches up no tiles, a live-only one among them, sends
+## nothing first, and is held on the viewer's Recent key and their own.
 expect {
-	response = RecentStream.response({
-		viewer: UserId.chat_owner,
-		tiles: [],
-		since: Timestamp.at_second(0),
-	})
+	response = RecentStream.response({ viewer: UserId.chat_owner, catch_up: [] })
 	response.kind == Stream
 		and response.body == []
 		and response.stream_keys == ["/recent/1".to_utf8(), "/viewers/1".to_utf8()]
@@ -286,23 +287,22 @@ expect
 		}),
 	).starts_with("id: 1793646692\nevent: tile\ndata: <a class=\"recent-tile\" href=\"/chat/dm/1_2/plans\">")
 
-## The second a request with `query` and `headers` (name, value) opens
-## its stream from.
-since_by : Str, List((Str, Str)) -> Try(Timestamp, _)
+## Where a request with `query` and `headers` (name, value) starts its
+## stream.
+since_by : Str, List((Str, Str)) -> Try(RecentStream.Start, _)
 since_by = |query, headers|
-	RecentStream.request_since({
+	RecentStream.request_start({
 		query: query.to_utf8(),
 		headers: headers.map(|(name, value)| { name: name.to_utf8(), value: value.to_utf8() }),
 	})
 
-## The second a request's stream opens from: the query's, and the
+## The second a request's stream resumes from: the query's, and the
 ## Last-Event-ID's, which wins; `0`, and a refusal of each wrong spelling.
 expect {
-	since_by("since=1793646692", []) == Ok(Timestamp.at_second(1793646692))
-		and since_by("since=0", []) == Ok(Timestamp.at_second(0))
-		and since_by("since=5", [("Last-Event-ID", "9")]) == Ok(Timestamp.at_second(9))
-		and since_by("", [("last-event-id", "9")]) == Ok(Timestamp.at_second(9))
-		and since_by("", []) == Err(NoSince)
+	since_by("since=1793646692", []) == Ok(ResumeFrom(Timestamp.at_second(1793646692)))
+		and since_by("since=0", []) == Ok(ResumeFrom(Timestamp.at_second(0)))
+		and since_by("since=5", [("Last-Event-ID", "9")]) == Ok(ResumeFrom(Timestamp.at_second(9)))
+		and since_by("", [("last-event-id", "9")]) == Ok(ResumeFrom(Timestamp.at_second(9)))
 		and [
 			"since=",
 			"since=07",
@@ -317,8 +317,9 @@ expect {
 }
 
 ## A stream that names no second, neither `?since` nor a Last-Event-ID, as
-## a page left open across a deploy reconnects, is not refused: it opens.
-expect since_by("", []) != Err(NoSince)
+## a page left open across a deploy reconnects, is not refused: it opens
+## live only, sending nothing first.
+expect since_by("", []) == Ok(LiveOnly)
 
 ## A tile of the conversation at `path` for Steve, its message of `second`
 ## and saying `words`.
@@ -366,8 +367,10 @@ expect {
 	})
 	body = RecentStream.response({
 		viewer: UserId.chat_owner,
-		tiles: [landed_between, newest_on_page, on_page],
-		since: Timestamp.at_second(100),
+		catch_up: RecentStream.tiles_since(
+			[landed_between, newest_on_page, on_page],
+			Timestamp.at_second(100),
+		),
 	}).body
 	body == List.concat(RecentStream.frame(newest_on_page), RecentStream.frame(landed_between))
 }
