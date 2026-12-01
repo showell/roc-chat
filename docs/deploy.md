@@ -104,7 +104,7 @@ The routes behind it are `/`, `/chat...`, `/login...`, `/logout`, `/join...`, `/
 
 ## The per-client cap
 
-The host holds each client to `Limits.requests_per_client_most` requests in flight, 32, and answers one past it with a 429 before the app is asked. A client here is one `X-Forwarded-For` value, which Caddy sets itself, so the count is per client for HTTP/1, 2 and 3 alike, and touches no other site. A stream counts until its task ends, so a client's 8 streams leave it 24 for pages and their scripts. A stream whose client has gone counts until its next write fails, within the 25 seconds of a keepalive, or a newer stream of its holder ends it.
+The host holds each client to `Limits.requests_per_client_most` requests in flight, 32, and answers one past it with a 429 before the app is asked. A client here is one `X-Forwarded-For` value, which Caddy sets itself, so the count is per client for HTTP/1, 2 and 3 alike, and touches no other site. A stream counts until its task ends, so a client's 8 streams leave it 24 for pages and their scripts. A stream whose client has gone counts until its next write fails, within the 25 seconds of a keepalive, or a newer stream ends it when every slot is held. A holder's ninth stream is refused with a 429, so it counts only while it is answered.
 
 A request with no `X-Forwarded-For` is not counted. Only a request through Caddy can come from elsewhere, as the server listens on 127.0.0.1, so one without the header comes from this machine: a tunnel, a test, the owner.
 

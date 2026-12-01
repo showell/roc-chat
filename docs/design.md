@@ -176,6 +176,8 @@ Anything marked **open** we haven't settled yet.
   The traffic is mostly the server's to its readers, the one direction SSE carries.
   It is clearly better than long polling, which costs a request for every update.
   Steve was inspired to try SSE after watching Delaney Gillilan's Datastar videos; roc-chat takes the idea, the server rendering HTML and streaming it, without Datastar itself.
+  A user holds at most 8 streams at once, across all their devices (`StreamHolder`, `Limits.streams_per_holder`), and a ninth is refused with a 429, their open ones left as they are.
+  Ending their oldest for it instead would loop: the ended page's browser reconnects, which would end the next oldest, and so on for good. A browser's `EventSource` stops on the refusal, and the page reloads once, then shows its notice.
 - **Every action in the app that ends a session, revokes a credential or removes someone's access also ends that user's open streams.**
   A stream is judged once, when it opens, and the host then holds it up to an hour (`Limits.stream_most_ms`) without asking again, so the action ends the streams after its write, and each one reconnects and is judged again: the asker's admitted by its own session, every other refused.
   The actions today: signing out of a session a code started, "Sign out other devices", joining again by an invite (a new password), linking GitHub, revoking an agent's key, and removing a member from a channel.

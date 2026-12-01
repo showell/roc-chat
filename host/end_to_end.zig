@@ -1078,17 +1078,11 @@ fn clientCapSteps(a: std.mem.Allocator, io: Io, port: u16, t: Steps) !void {
     try t.check("a held request answered gives its count back: the client served, then at its limit again, and one more a 429", answered and served.status == 200 and past_again.status == 429);
 
     const room = try held[1].finish(a);
-    const newest = try Stream.openWith(a, io, port, stream_path, client);
-    defer newest.close();
-    // The oldest stream's task ends after this one is answered.
-    var got: u16 = 429;
-    for (0..200) |_| {
-        got = (try getWith(a, io, port, channel_url, client)).status;
-        if (got != 429) break;
-        try Io.Clock.Duration.sleep(.{ .clock = .awake, .raw = .fromMilliseconds(10) }, io);
-    }
+    const ninth = try getWith(a, io, port, stream_path, client);
+    const served_after = try getWith(a, io, port, channel_url, client);
     streams[0].close();
-    try t.check("a stream ended for a newer one of its holder gives its count back: the client at one under its limit is served", room and newest.isEventStream() and got == 200);
+    try t.check("a holder at its 8 streams is refused a ninth, a 429 saying so; the refusal gives its count back: the client at one under its limit is served", room and
+        ninth.status == 429 and std.mem.eql(u8, ninth.body, "too many streams open at once\n") and served_after.status == 200);
 }
 
 /// Steps 57d to 57f: the abuse limits, a new account's uploads

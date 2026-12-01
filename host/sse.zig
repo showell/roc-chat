@@ -29,12 +29,13 @@ pub const holder_most = 64;
 pub const keys_most = 4;
 
 /// The streams held at once, and by whom. A stream takes a slot named for
-/// its holder, the bytes the app gives. A holder at its own cap ends its
-/// own oldest stream, never another's, so one user opening streams ends
-/// only their own. When every slot is held, the oldest stream of the
-/// holder holding the most is ended. An ended stream's socket is shut and
-/// its subscriber ended, so its task stops waiting at once and lets the
-/// slot go.
+/// its holder, the bytes the app gives. A holder at its own cap is refused
+/// a new stream, its open ones left as they are: ending its oldest instead
+/// would have its browser reconnect that one, which would end the next, in
+/// a loop that never ends. When every slot is held, the oldest stream of
+/// the holder holding the most is ended. An ended stream's socket is shut
+/// and its subscriber ended, so its task stops waiting at once and lets
+/// the slot go.
 pub const Slots = struct {
     mutex: Io.Mutex = .init,
     held: [most_ever]?Slot = @splat(null),
@@ -64,10 +65,10 @@ pub const Slots = struct {
     /// The slots in use, of `most_ever`, and the most one holder may hold.
     pub const Most = struct { all: u32, per_holder: u32 };
 
-    /// A slot for `wanting.stream`, held by `wanting.holder`: that holder's oldest ended
-    /// for it when it holds `most.per_holder`; else a free one; else the
-    /// oldest of the holder holding the most.
-    pub fn hold(s: *Slots, io: Io, most: Most, wanting: Holding) Held {
+    /// A slot for `wanting.stream`, held by `wanting.holder`: null when
+    /// that holder already holds `most.per_holder`, nothing ended; else a
+    /// free one; else the oldest of the holder holding the most, ended.
+    pub fn hold(s: *Slots, io: Io, most: Most, wanting: Holding) ?Held {
         const holder = wanting.holder;
         std.debug.assert(holder.len <= holder_most);
         s.mutex.lockUncancelable(io);
@@ -76,19 +77,13 @@ pub const Slots = struct {
         s.tickets += 1;
         var free: ?usize = null;
         var own: usize = 0;
-        var own_oldest: ?usize = null;
         for (s.held[0..n], 0..) |*h, i| {
             if (h.*) |*x| {
-                if (x.held_by(holder)) {
-                    own += 1;
-                    if (own_oldest == null or x.ticket < s.held[own_oldest.?].?.ticket) own_oldest = i;
-                }
+                if (x.held_by(holder)) own += 1;
             } else if (free == null) free = i;
         }
-        const i = if (own >= @max(most.per_holder, 1))
-            s.end(io, own_oldest.?)
-        else
-            free orelse s.end(io, s.busiest_oldest(n));
+        if (own >= @max(most.per_holder, 1)) return null;
+        const i = free orelse s.end(io, s.busiest_oldest(n));
         var slot: Slot = .{ .stream = wanting.stream, .sub = wanting.sub, .ticket = s.tickets, .holder = undefined, .holder_len = holder.len };
         @memcpy(slot.holder[0..holder.len], holder);
         s.held[i] = slot;

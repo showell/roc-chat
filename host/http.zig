@@ -89,7 +89,7 @@ pub const Limits = struct {
     stream_ping_ms: u32 = 25_000,
     /// The most streams held at once, at most `sse.Slots.most_ever`.
     streams_most: u32 = sse.Slots.most_ever,
-    /// The most streams one holder holds at once.
+    /// The most streams one holder holds at once; one more is refused, a 429.
     streams_per_holder: u32 = 8,
     /// The longest a stream is held: then it ends, and its client, which
     /// reconnects, is asked again who it is.
@@ -445,9 +445,15 @@ pub const Server = struct {
         defer s.turn.unlock(s.io);
         return switch (answer(arena, s.answering(), parsed)) {
             .whole => |w| .{ .whole = w },
-            .stream => |st| .{ .stream = s.open_stream(connection, st) catch |e| {
-                log.warn("no subscriber for the stream {f} ({t}): answered 500", .{ files.loggable(parsed.path), e });
-                return .{ .whole = failed };
+            .stream => |st| .{ .stream = s.open_stream(connection, st) catch |e| switch (e) {
+                error.OutOfMemory => {
+                    log.warn("no subscriber for the stream {f} ({t}): answered 500", .{ files.loggable(parsed.path), e });
+                    return .{ .whole = failed };
+                },
+                error.HolderFull => {
+                    log.warn("the stream {f}'s holder has {d} streams: answered 429", .{ files.loggable(parsed.path), s.limits.streams_per_holder });
+                    return .{ .whole = holder_streams_full };
+                },
             } },
         };
     }
@@ -458,14 +464,19 @@ pub const Server = struct {
     /// `Slots.end_holder` would miss it. Taking the slot never waits: its
     /// lock guards a small array, and a stream it ends for this one is only
     /// shut and woken (`Slots.end`), as `end_holder` already does in the
-    /// turn. `close_stream` gives both back.
-    fn open_stream(s: *Server, connection: net.Stream, st: Streamed) error{OutOfMemory}!OpenStream {
+    /// turn. `close_stream` gives both back. A holder already at
+    /// `Limits.streams_per_holder` gets no slot: the subscriber is closed
+    /// here, nothing is held, and the stream is refused (`HolderFull`).
+    fn open_stream(s: *Server, connection: net.Stream, st: Streamed) error{ OutOfMemory, HolderFull }!OpenStream {
         const sub = try s.hub.open(st.keys);
         const held = s.slots.hold(s.io, .{ .all = s.limits.streams_most, .per_holder = s.limits.streams_per_holder }, .{
             .holder = st.holder,
             .stream = connection,
             .sub = sub,
-        });
+        }) orelse {
+            s.hub.close(sub);
+            return error.HolderFull;
+        };
         return .{ .answer = st, .sub = sub, .held = held };
     }
 
@@ -481,9 +492,9 @@ pub const Server = struct {
     /// key, and the keepalive when it is quiet. Each write is under the
     /// write deadline, so a reader that stops reading is shut. It ends when
     /// a write fails, when its mailbox missed a frame (the browser
-    /// reconnects and the app resumes it), when a newer stream of its
-    /// holder takes its slot or the app ends its holder's streams, which
-    /// wakes it at once, or when it has been held `stream_most_ms`.
+    /// reconnects and the app resumes it), when every slot is held and it is
+    /// the busiest holder's oldest, or the app ends its holder's streams,
+    /// which wakes it at once, or when it has been held `stream_most_ms`.
     ///
     /// Once the first bytes are written, the call's arena is freed: the
     /// stream needs nothing of it after them (the hub keeps its own key, and
@@ -622,6 +633,11 @@ const in_flight_full: Written = .{ .status = .service_unavailable, .headers = ho
 
 /// The answer to a client past `Limits.requests_per_client_most`.
 const client_too_busy: Written = .{ .status = .too_many_requests, .headers = host_headers, .body = "too many requests at once; try again\n" };
+
+/// The answer to a stream whose holder already holds
+/// `Limits.streams_per_holder`. A browser's `EventSource` stops for good on
+/// it, so no reconnect loop follows.
+const holder_streams_full: Written = .{ .status = .too_many_requests, .headers = host_headers, .body = "too many streams open at once\n" };
 
 /// The client the proxy names in `headers`, or null for a request that did
 /// not come through the proxy. Caddy sets the header itself, dropping any
