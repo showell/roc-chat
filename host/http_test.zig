@@ -622,7 +622,7 @@ const HeldStream = struct {
     }
 };
 
-test "a holder at its cap is refused one more stream, and its open ones still get every frame" {
+test "a holder at its cap ends its own oldest stream for a new one, and its newer ones still get every frame" {
     const r = try Running.start(.{ .streams_per_holder = 2 });
     defer r.stop();
     var arena_state = std.heap.ArenaAllocator.init(gpa);
@@ -633,19 +633,18 @@ test "a holder at its cap is refused one more stream, and its open ones still ge
     // starts it.
     const started = try exchange(a, port, try ours(a, port, "POST /chat/dm/1_1/plans HTTP/1.1", "content-length: 10\r\n\r\nmarkdown=x"));
     try testing.expectEqual(303, try status(started));
-    var streams: [2]HeldStream = undefined;
+    var streams: [3]HeldStream = undefined;
     for (&streams) |*s| try s.open(a, port, "1");
     defer for (&streams) |*s| s.connection.close(io);
-    const third = try exchange(a, port, try ours(a, port, "GET /chat/dm/1_1/plans/stream?after=1 HTTP/1.1", "\r\n"));
-    try testing.expectEqual(429, try status(third));
-    try testing.expectEqual(2, r.server.slots.count(io));
     const posted = try exchange(a, port, try ours(a, port, "POST /chat/dm/1_1/plans HTTP/1.1", "content-length: 10\r\n\r\nmarkdown=y"));
     try testing.expectEqual(303, try status(posted));
-    for (&streams) |*s| try testing.expectEqualStrings("id: 2\n", (try s.line()).?);
+    // The first was ended for the third, before the post: closed, no frame.
+    try testing.expectEqual(null, try streams[0].line());
+    for (streams[1..]) |*s| try testing.expectEqualStrings("id: 2\n", (try s.line()).?);
 }
 
-test "a holder at its cap is refused a new stream with a 429, its open one left live and the refused one holding no subscriber or slot" {
-    const r = try Running.start(.{ .streams_per_holder = 1 });
+test "a holder at its 8 streams is given a ninth, its oldest ended in the same turn and the other seven left live" {
+    const r = try Running.start(.{});
     defer r.stop();
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
@@ -664,12 +663,12 @@ test "a holder at its cap is refused a new stream with a 429, its open one left 
         .body = "",
         .port = port,
     };
-    // Each stream's own socket, which ending it would shut.
+    // Each stream's own socket, which ending it shuts.
     var listener = try http.listen_alone(0);
     defer listener.deinit(io);
     const address: Io.net.IpAddress = .{ .ip4 = .loopback(listener.socket.address.getPort()) };
-    var clients: [2]Io.net.Stream = undefined;
-    var connections: [2]Io.net.Stream = undefined;
+    var clients: [9]Io.net.Stream = undefined;
+    var connections: [9]Io.net.Stream = undefined;
     for (&clients, &connections) |*client, *connection| {
         client.* = try address.connect(io, .{ .mode = .stream });
         connection.* = try listener.accept(io);
@@ -678,23 +677,33 @@ test "a holder at its cap is refused a new stream with a 429, its open one left 
         client.close(io);
         connection.close(io);
     };
-    // Two turns, one after another, so no thread decides.
-    const first = switch (r.server.answer_in_turn(a, connections[0], parsed)) {
-        .stream => |st| st,
-        .whole => return error.TestNotAStream,
-    };
-    defer r.server.close_stream(first);
-    const second = r.server.answer_in_turn(a, connections[1], parsed);
-    defer if (second == .stream) r.server.close_stream(second.stream);
-    // The first is still live: not ended, and still in its slot.
-    const next = first.sub.next(0);
-    if (next == .frame) gpa.free(next.frame);
-    try testing.expectEqual(.idle, std.meta.activeTag(next));
-    try testing.expectEqual(1, r.server.slots.count(io));
-    try testing.expectEqual(1, r.server.hub.count());
-    // The second was refused, holding nothing.
-    try testing.expectEqual(.whole, std.meta.activeTag(second));
-    try testing.expectEqual(.too_many_requests, second.whole.status);
+    // Nine turns, one after another, so no thread decides.
+    var opened: [9]http.OpenStream = undefined;
+    var taken: usize = 0;
+    defer for (opened[0..taken]) |o| r.server.close_stream(o);
+    for (&opened, connections) |*o, connection| {
+        o.* = switch (r.server.answer_in_turn(a, connection, parsed)) {
+            .stream => |st| st,
+            .whole => return error.TestNotAStream,
+        };
+        taken += 1;
+    }
+    // The oldest was ended for the ninth: its subscriber ended, its socket
+    // shut, and its slot the ninth's, so its own let-go gives back nothing.
+    const ended = opened[0].sub.next(0);
+    if (ended == .frame) gpa.free(ended.frame);
+    try testing.expectEqual(.ended, std.meta.activeTag(ended));
+    var buf: [16]u8 = undefined;
+    var reader = clients[0].reader(io, &buf);
+    try testing.expectError(error.EndOfStream, reader.interface.takeByte());
+    try testing.expectEqual(opened[0].held.slot, opened[8].held.slot);
+    try testing.expectEqual(8, r.server.slots.count(io));
+    // The other eight, the ninth among them, are live.
+    for (opened[1..]) |o| {
+        const next = o.sub.next(0);
+        if (next == .frame) gpa.free(next.frame);
+        try testing.expectEqual(.idle, std.meta.activeTag(next));
+    }
 }
 
 test "a stream whose turn ends just before its holder's streams are ended is ended with them, and gets no frame published after" {

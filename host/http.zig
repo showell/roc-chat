@@ -574,7 +574,7 @@ const Opened = union(enum) { whole: Written, stream: OpenStream };
 /// A stream subscribed and in `slots`, both taken in one turn by
 /// `Server.open_stream` and given back together by `Server.close_stream`:
 /// one value, so a stream is never subscribed without being endable.
-const OpenStream = struct { answer: Streamed, sub: *bus.Subscriber, held: sse.Slots.Held };
+pub const OpenStream = struct { answer: Streamed, sub: *bus.Subscriber, held: sse.Slots.Held };
 
 /// A connection there is no task to serve: a 503 written straight to it,
 /// a few bytes the socket's own buffer takes, and closed.
