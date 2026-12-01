@@ -64,7 +64,7 @@ Http := [].{
 	## `stream_keys`, 1 to 4 keys of some bytes each
 	## (`Host.publish_bytes_to_streams_on_key!`), while it is open.
 	## `stream_holder` names who holds it, at most 64 bytes: the host keeps
-	## a few streams a holder, and refuses one more with a 429.
+	## a few streams a holder, ending that holder's oldest for a new one.
 	## Anything else is the app's bug, a 500.
 	##
 	## A `Whole` answer is written within the host's write time and
