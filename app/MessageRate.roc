@@ -138,10 +138,16 @@ tally_at_noon = |{ count, ago }|
 		now: noon,
 	})
 
+## A user may post 30 messages in a window.
 expect MessageRate.per_window_most == 30
+
+## A user's count is kept under `message-rate/count/<id>`.
 expect MessageRate.count_key(UserId.chat_owner) == "message-rate/count/1".to_utf8()
+
+## A user's window start is kept under `message-rate/since/<id>`.
 expect MessageRate.since_key(UserId.chat_owner) == "message-rate/since/1".to_utf8()
 # Nothing kept, or half of it: a fresh window from now.
+## A missing count, window start or both is a fresh tally from now.
 expect
 	[
 		(missing_second, missing_second),
@@ -150,20 +156,35 @@ expect
 	].all(|(count, since)| MessageRate.tally_of({ count, since, now: noon }) == fresh_at_noon)
 # Inside the window its count holds, at its last second too; a whole window
 # on, it is fresh.
+## A window's count holds at its first second.
 expect tally_at_noon({ count: 12, ago: 0 }) == { count: 12, since: noon }
+
+## A window's count holds at its last second.
 expect tally_at_noon({ count: 12, ago: 59 }) == { count: 12, since: Timestamp.at_second(999_941) }
+
+## A whole window after its start, the tally is fresh.
 expect tally_at_noon({ count: 30, ago: 60 }) == { count: 0, since: noon }
 
 ## A clock that steps back keeps the count: its window ends only a whole window past its start.
 expect tally_at_noon({ count: 30, ago: -5 }) == { count: 30, since: Timestamp.at_second(1_000_005) }
 # The thirtieth message in a window passes; the thirty-first is refused.
+## The thirtieth message in a window passes.
 expect MessageRate.tally_with_message({ count: 29, since: noon }) == Ok({ count: 30, since: noon })
+
+## The thirty-first message in a window is refused.
 expect MessageRate.tally_with_message({ count: 30, since: noon }) == Err(TooManyMessages)
+
+## A window's first message counts one.
 expect MessageRate.tally_with_message({ count: 0, since: noon }) == Ok({ count: 1, since: noon })
 # Thirty in a window that is ending: the next refused at its last second, and
 # taken a second later, in a fresh window.
+## A full window refuses the next message at its last second.
 expect MessageRate.tally_with_message(tally_at_noon({ count: 30, ago: 59 })) == Err(TooManyMessages)
+
+## A second after a full window ends, the next message starts a fresh one.
 expect
 	MessageRate.tally_with_message(tally_at_noon({ count: 30, ago: 60 }))
 		== Ok({ count: 1, since: noon })
+
+## A refused message says the limit and to wait.
 expect MessageRate.too_many_words == "Too many messages: at most 30 a minute. Wait a moment, then send it again."
