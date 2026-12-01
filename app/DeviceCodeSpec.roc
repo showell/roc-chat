@@ -326,6 +326,31 @@ expect
 		"live 1000000 1000300 ${"07".repeat(32)} ${"09".repeat(31)}",
 	].all(|text| DeviceCode.from_file(text.to_utf8()) == Err(Damaged))
 
+## A record's line with a line feed spliced into it is `Damaged`.
+expect
+	[
+		"li\nve 1000000 1000300 ${"07".repeat(32)} ${"09".repeat(32)}\n",
+		"live 1000000\n1000300 ${"07".repeat(32)} ${"09".repeat(32)}\n",
+		"\nlive 1000000 1000300 ${"07".repeat(32)} ${"09".repeat(32)}\n",
+	].all(|text| DeviceCode.from_file(text.to_utf8()) == Err(Damaged))
+
+## A record's line without its final line feed is `Damaged`.
+expect
+	DeviceCode.from_file("live 1000000 1000300 ${"07".repeat(32)} ${"09".repeat(32)}".to_utf8())
+		== Err(Damaged)
+
+## A record's line followed by an empty line or another line is `Damaged`.
+expect
+	[
+		"live 1000000 1000300 ${"07".repeat(32)} ${"09".repeat(32)}\n\n",
+		"live 1000000 1000300 ${"07".repeat(32)} ${"09".repeat(32)}\ncancelled 1 2 ${"07".repeat(32)} ${"09".repeat(32)}\n",
+	].all(|text| DeviceCode.from_file(text.to_utf8()) == Err(Damaged))
+
+## A record that expires before it was made is `Damaged`, as `make` never writes one.
+expect
+	DeviceCode.from_file("live 1000300 1000000 ${"07".repeat(32)} ${"09".repeat(32)}\n".to_utf8())
+		== Err(Damaged)
+
 # The limit: a client may fail 10 times in a window; the form locks for it
 # at that count, and not one before. Everyone together may fail 50 times
 # in a window, and the form then locks for everyone: 49 failures leave it

@@ -315,25 +315,42 @@ DeviceCode :: {
 		"${line}\n".to_utf8()
 	}
 
-	## The record a file's `bytes` hold, as `to_file` writes it; unless they
-	## hold anything else (`Damaged`).
+	## The record a file's `bytes` hold, as `to_file` writes it: exactly one
+	## line, ending in its line feed; unless they hold anything else, a line
+	## feed inside the line, none at its end or a line after it included
+	## (`Damaged`).
 	from_file : List(U8) -> Try(DeviceCode, [Damaged])
-	from_file = |bytes| {
-		words = bytes.drop_if(|byte| byte == '\n').split_on(' ')
-		match words {
-			[
-				word,
-				created_word,
-				expires_word,
-				mac_word,
-				material_word,
-				.. as rest,
-			] => {
-				created = Timestamp.from_file(created_word) ? |_| Damaged
-				expiry = Timestamp.from_file(expires_word) ? |_| Damaged
-				digest = digest_from_word(mac_word)?
-				kept_material = digest_from_word(material_word)?
-				state = state_from_words(word, rest)?
+	from_file = |bytes|
+		match bytes.split_on('\n') {
+			[line, []] => record_of_line(line)
+			_ => Err(Damaged)
+		}
+
+	is_eq : _
+}
+
+## The record `line` holds, exactly as `to_file` writes it without its line
+## feed; unless it holds anything else, a record that expires before it was
+## made included, which `make` never writes (`Damaged`).
+record_of_line : List(U8) -> Try(DeviceCode, [Damaged])
+record_of_line = |line|
+	match line.split_on(' ') {
+		[
+			word,
+			created_word,
+			expires_word,
+			mac_word,
+			material_word,
+			.. as rest,
+		] => {
+			created = Timestamp.from_file(created_word) ? |_| Damaged
+			expiry = Timestamp.from_file(expires_word) ? |_| Damaged
+			digest = digest_from_word(mac_word)?
+			kept_material = digest_from_word(material_word)?
+			state = state_from_words(word, rest)?
+			if expiry.to_seconds_since_epoch() < created.to_seconds_since_epoch() {
+				Err(Damaged)
+			} else {
 				Ok(
 					DeviceCode.(
 						{
@@ -346,12 +363,9 @@ DeviceCode :: {
 					),
 				)
 			}
-			_ => Err(Damaged)
 		}
+		_ => Err(Damaged)
 	}
-
-	is_eq : _
-}
 
 flash_prefix_text : Str
 flash_prefix_text = "__Host-device_code="
