@@ -186,15 +186,22 @@ first_files = {
 
 # The first start's files read back are the first directory; with no
 # counter, or a counter that is no number, the files are no chat's.
+## The first start's files read back are the first directory.
 expect directory_from_files(first_files) == Ok(FirstStart.first_directory)
+
+## Files with no counter are no chat's, said in words.
 expect directory_from_files({
 	..first_files,
 	counter: NoFile,
 }) == Err(StoredDirectory("there is no counter of user ids"))
+
+## A counter that is no number is refused in words.
 expect directory_from_files({
 	..first_files,
 	counter: File("x".to_utf8()),
 }) == Err(StoredDirectory("the counter of user ids is not one"))
+
+## A channel's member who is no user is refused in words.
 expect
 	directory_from_files({
 		..first_files,
@@ -206,6 +213,8 @@ expect
 		],
 	})
 		== Err(StoredDirectory("#general has a member who is no user"))
+
+## A channel named as a user is refused in words.
 expect
 	directory_from_files({
 		..first_files,

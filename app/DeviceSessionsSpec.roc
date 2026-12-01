@@ -85,6 +85,7 @@ is_refused_by_origin = |actor, (method, path)|
 # signed over, so no two keys' sessions, nor an ordinary one, share a
 # signature; read back as such, and any other fourth part is no session,
 # a bare `d` (a session from before device keys) among them.
+## A code's session's cookie ends in `d` and its device key's number.
 expect
 	Session.cookie_value({
 		id: UserId.chat_owner,
@@ -93,6 +94,8 @@ expect
 		mac: List.repeat(0, 32),
 	})
 		== "MQ.1700000000.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.d1"
+
+## A code's session signs over a mark naming its device key's number.
 expect
 	Session.signed_bytes({
 		id: UserId.chat_owner,
@@ -101,6 +104,8 @@ expect
 		material: material_of("$2b$10$x"),
 	})
 		== "1\n1700000000\nby-device-code 1\n$2b$10$x".to_utf8()
+
+## Sessions of two device keys sign over different bytes.
 expect {
 	key_two = DeviceKey.Id.from_str("2") ?? crash "DeviceSessionsSpec: a key's number"
 	bytes_of = |origin| Session.signed_bytes({
@@ -111,6 +116,8 @@ expect {
 	})
 	bytes_of(code_origin) != bytes_of(ByDeviceCode(key_two))
 }
+
+## A code's session and an ordinary one sign over different bytes.
 expect
 	Session.signed_bytes({
 		id: UserId.chat_owner,
@@ -124,8 +131,14 @@ expect
 			origin: Ordinary,
 			material: material_of("h"),
 		})
+
+## A code's session reads back as started by its device code.
 expect steve_by(code_origin).session_origin() == code_origin
+
+## An ordinary session reads back as ordinary.
 expect steve_by(Ordinary).session_origin() == Ordinary
+
+## A cookie with any other fourth part, a bare `d` included, is no session.
 expect
 	["x", "dd", "D", "", "d", "d0", "d01", "dx", "D1", "d1x", "d4294967296"].all(
 		|fourth| {
@@ -184,8 +197,13 @@ any_session_routes = [
 on_phone : SignedIn.Actor
 on_phone = SignedIn(steve_by(code_origin))
 
+## A code's session is refused every route that hands out or takes a credential.
 expect full_session_routes.all(|route| is_refused_by_origin(on_phone, route))
+
+## A code's session may use the routes every session may.
 expect any_session_routes.all(|route| !is_refused_by_origin(on_phone, route))
+
+## An ordinary session, and no session, is refused no route for its origin.
 expect
 	List.concat(full_session_routes, any_session_routes).all(
 		|route| !is_refused_by_origin(
@@ -193,14 +211,23 @@ expect
 			route,
 		) and !is_refused_by_origin(Anonymous, route),
 	)
+
+## A code's session is no full session.
 expect steve_by(code_origin).check_full_session() == Err(StartedByDeviceCode)
+
+## An ordinary session is a full session.
 expect steve_by(Ordinary).check_full_session() == Ok({})
 
 # The session generation: none, 0, is the material as it was, so no session
 # ends until a human signs their other devices out; each one after is other
 # bytes, which no hash or word holds.
+## Generation 0 signs over the material as it was.
 expect material_of("h").with_generation(0).bytes_to_sign() == "h".to_utf8()
+
+## Generation 1 adds its line to the bytes signed.
 expect material_of("h").with_generation(1).bytes_to_sign() == "h\ngeneration 1".to_utf8()
+
+## Two generations sign over different bytes.
 expect
 	material_of("h").with_generation(1).bytes_to_sign()
 		!= material_of("h").with_generation(2).bytes_to_sign()
@@ -215,6 +242,7 @@ device_text = |header| {
 	DeviceSignIns.device_words(device)
 }
 
+## Each `User-Agent` names its device as coarsely as its families.
 expect
 	[
 		(
@@ -258,6 +286,7 @@ sign_in_from_safari = |second| {
 	device: { browser: Safari, system: IPhone },
 }
 
+## Eleven sign-ins keep the newest ten, newest first.
 expect {
 	eleven = List.from_iter(I64.to(1, 11)).fold(
 		[],
@@ -267,6 +296,8 @@ expect {
 		and eleven.first() == Ok(sign_in_from_safari(11))
 		and eleven.last() == Ok(sign_in_from_safari(2))
 }
+
+## Sign-ins written to their file read back the same.
 expect {
 	sign_ins = [
 		sign_in_from_safari(20),
@@ -276,7 +307,11 @@ expect {
 	file == "20 safari ios\n10 other other\n".to_utf8()
 		and DeviceSignIns.sign_ins_from_file(file) == Ok(sign_ins)
 }
+
+## An empty sign-ins file holds no sign-ins.
 expect DeviceSignIns.sign_ins_from_file([]) == Ok([])
+
+## A sign-in line with a word missing, extra or unknown is `Damaged`.
 expect
 	[
 		"20 safari",
@@ -318,15 +353,22 @@ page_with = |sign_ins|
 		}).to_utf8(),
 	)
 
+## The device code page lists a sign-in by when and from what.
 expect
 	page_with([sign_in_from_safari(0)]).contains(
 		"<li><time datetime=\"1970-01-01T00:00:00Z\">1970-01-01T00:00:00Z</time>: Safari on iOS</li>",
 	)
+
+## The device code page says so when no device has signed in.
 expect page_with([]).contains("No device has signed in with a code yet.")
+
+## The device code page has the button that signs other devices out.
 expect
 	page_with([]).contains(
 		"<form id=\"sign-out-others\" method=\"post\" action=\"/devices/sign-out-others\"><button>Sign out other devices</button></form>",
 	)
+
+## The notice of a new device links to that button.
 expect
 	Str.from_utf8_lossy(DeviceCodePage.new_device_frame).contains("<a href=\"/devices#sign-out-others\">")
 
@@ -358,6 +400,7 @@ agents_page_for = |viewer|
 		}).to_utf8(),
 	)
 
+## A code's session's device code page has none of its buttons, and says why.
 expect {
 	by_code = devices_page_for(steve_by(code_origin))
 	!by_code.contains("action=\"/devices\"")
@@ -365,6 +408,8 @@ expect {
 		and !by_code.contains("action=\"/devices/sign-out-others\"")
 		and by_code.contains("This device signed in with a code, so it can&#39;t make codes")
 }
+
+## An ordinary session's device code page has every button.
 expect {
 	ordinary = devices_page_for(steve_by(Ordinary))
 	ordinary.contains("action=\"/devices\"")
@@ -372,12 +417,16 @@ expect {
 		and ordinary.contains("action=\"/devices/sign-out-others\"")
 		and !ordinary.contains("This device signed in with a code, so it can&#39;t make codes")
 }
+
+## A code's session's agents page has no button but sign-out, and says why.
 expect {
 	by_code = agents_page_for(steve_by(code_origin))
 	panel = by_code.split_on("</header>").drop_first(1)
 	signs_out = by_code.contains("<form class=\"sign-out\" method=\"post\" action=\"/logout\"><button>Sign out</button></form>")
 	signs_out and !Str.join_with(panel, "").contains("<button>") and by_code.contains("This device signed in with a code, so it can&#39;t manage agents")
 }
+
+## An ordinary session's agents page has its buttons.
 expect {
 	ordinary = agents_page_for(steve_by(Ordinary))
 	ordinary.contains("<button>Make an agent</button>")
@@ -386,4 +435,5 @@ expect {
 }
 # After a reload, a waiting code is not shown again, and the page says how
 # to see one.
+## After a reload, the device code page says a code is shown only once.
 expect devices_page_for(steve_by(Ordinary)).contains("It is shown only once; make a new code to see one.")
