@@ -148,32 +148,53 @@ slot_taken = |ages| SignUpLimits.slot_for_sign_up(slots_aged(ages), at_noon)
 day : I64
 day = 24 * 60 * 60
 
-# Twenty keys, one a slot.
+## There are twenty slot keys, one a slot.
 expect SignUpLimits.slot_keys.len() == 20
+
+## The first slot's key is `github-sign-up/0`.
 expect SignUpLimits.slot_keys.first() == Ok("github-sign-up/0".to_utf8())
+
+## The last slot's key is `github-sign-up/19`.
 expect SignUpLimits.slot_keys.last() == Ok("github-sign-up/19".to_utf8())
-# A slot never used is taken first, the first of them.
+
+## With no slot used, the first is taken.
 expect slot_taken(List.repeat(Never, 20)) == key_of(0)
+
+## A slot never used is taken before any used, the first of them.
 expect {
 	recent = List.repeat(Ago(9), 17)
 	slot_taken(List.concat([Ago(5), Never, Never], recent)) == key_of(1)
 }
-# Twenty in the window: the twenty-first is refused, at the window's last
-# second too.
+
+## Twenty sign-ups in the window refuse the twenty-first.
 expect slot_taken(List.repeat(Ago(60), 20)) == Err(DayFull)
+
+## Twenty sign-ups refuse the twenty-first at the window's last second too.
 expect slot_taken(List.repeat(Ago(day - 1), 20)) == Err(DayFull)
-# One a whole window old frees its slot; the oldest of those is taken.
+
+## Of the slots a whole window old, the oldest is taken.
 expect {
 	recent = List.repeat(Ago(60), 18)
 	slot_taken(List.concat(recent, [Ago(day), Ago(day + 6 * 60 * 60)])) == key_of(19)
 }
+
+## A slot used exactly a window ago is free again.
 expect slot_taken(List.repeat(Ago(60), 19).append(Ago(day))) == key_of(19)
-# The chat's room: under the most, at it, past it.
+
+## A chat under its most accounts has room for one more.
 expect room_for(0) == Ok({}) and room_for(1999) == Ok({})
+
+## A chat at or past its most accounts is full.
 expect room_for(2000) == Err(ChatFull) and room_for(2001) == Err(ChatFull)
+
+## A refused sign-up says sign-ups are paused.
 expect SignUpLimits.paused_words == "Sign-ups are paused for now; please try again later."
+
+## The log line for a full day names the day's most GitHub sign-ups.
 expect {
 	day_full = "sign-ups paused: 20 GitHub sign-ups in the last 24 hours"
 	SignUpLimits.paused_log_line(DayFull) == day_full.to_utf8()
 }
+
+## The log line for a full chat names its most accounts.
 expect SignUpLimits.paused_log_line(ChatFull) == "sign-ups paused: 2000 accounts, the most".to_utf8()
