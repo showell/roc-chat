@@ -298,7 +298,13 @@ answer_route! = |{ asked, request, directory, acting }|
 			})
 		ShowBrowse => BrowseRoute.show!({ acting, directory })
 		ShowRecent => RecentRoute.show!({ acting, directory })
-		OpenRecentStream => RecentRoute.open_stream(acting)
+		OpenRecentStream =>
+			RecentRoute.open_stream!({
+				acting,
+				directory,
+				query: request.query,
+				headers: request.headers,
+			})
 		SearchEveryTopic(asked_of) => SearchRoute.serve!({ asked_of, acting, directory, request })
 		FollowTopicLink(link) => MessageLinkRoute.answer_topic_link!({ link, acting, directory })
 		FollowConversationLink(followed) => MessageLinkRoute.answer_channel_link!(followed)

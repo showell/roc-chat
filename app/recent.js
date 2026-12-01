@@ -25,7 +25,12 @@
 // sidebar's), and says each time as how long ago it was, again every 20
 // seconds, from its <time datetime>.
 //
-// The list names its live stream (data-stream). Each `tile` event is a
+// The list names its live stream (data-stream), which the page opens from
+// the second of its newest tile (`?since=<second>`, 0 for a page of no tiles),
+// so a message posted between the page and its stream is sent first
+// (app/RecentStream.roc); a reconnect says the last tile's id, its second. A
+// tile of that very second may come again, and one the list already shows as
+// it is, the same message's, is left where it stands. Each `tile` event is a
 // conversation's tile after a new message: it takes the place of that
 // conversation's tile, at the top, as chat-client's upsert did, and glows
 // for a moment so the eye finds it. A tile already at the top is replaced
@@ -181,12 +186,16 @@
     holder.innerHTML = html;
     var tile = holder.content.querySelector('.recent-tile');
     if (!tile) throw new Error('recent.js: a tile event holds no .recent-tile');
+    var href = tile.getAttribute('href');
+    var shown = Array.prototype.filter.call(list.querySelectorAll('.recent-tile'), function (old) {
+      return old.getAttribute('href') === href;
+    })[0];
+    if (shown && sameMessage(shown, tile)) return;
     paintMarks(tile);
     var ago = tile.querySelector('.recent-ago');
     if (ago) ago.textContent = humanize(ago.getAttribute('datetime'));
     var hovered = list.querySelector('.recent-tile:hover');
     var hoveredTop = hovered ? hovered.getBoundingClientRect().top : 0;
-    var href = tile.getAttribute('href');
     // The focused tile, when it's the one replaced, hands its focus to the new
     // one, so the keyboard keeps its place.
     var focused = document.activeElement;
@@ -210,7 +219,22 @@
     if (empty) empty.remove();
   }
 
-  var events = new EventSource(list.getAttribute('data-stream'));
+  // Whether two tiles of one conversation tell of the same message: its
+  // time, its author and its excerpt.
+  function sameMessage(one, other) {
+    function told(tile) {
+      var ago = tile.querySelector('.recent-ago');
+      var preview = tile.querySelector('.recent-preview');
+      return (ago ? ago.getAttribute('datetime') : '') + '\n' + (preview ? preview.textContent : '');
+    }
+    return told(one) === told(other);
+  }
+
+  // The second of the page's newest tile, the first, or 0 for none.
+  var newest = list.querySelector('.recent-tile .recent-ago');
+  var since = newest ? Math.floor(Date.parse(newest.getAttribute('datetime')) / 1000) : 0;
+  if (!(since >= 0)) throw new Error('recent.js: the newest tile has no time a stream can open from');
+  var events = new EventSource(list.getAttribute('data-stream') + '?since=' + since);
   events.addEventListener('tile', function (e) { upsert(e.data); });
   events.addEventListener('online', function (e) { markOnline(e.data); });
   events.addEventListener('notice', function (e) { Notices.show(e.data); });

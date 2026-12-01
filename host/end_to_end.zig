@@ -1464,7 +1464,7 @@ fn deviceSessionSteps(a: std.mem.Allocator, io: Io, port: u16, data: Io.Dir, t: 
     // would hold one, and one open on this device (the device page's own).
     const steves = steve_session;
     steve_session = phone_session;
-    var phone_stream = try Stream.openWith(a, io, port, "/chat/recent/stream", "");
+    var phone_stream = try Stream.openWith(a, io, port, recent_live, "");
     defer phone_stream.close();
     steve_session = steves;
     var own_stream = try Stream.openWith(a, io, port, "/devices/stream", "");
@@ -1493,7 +1493,7 @@ fn deviceSessionSteps(a: std.mem.Allocator, io: Io, port: u16, data: Io.Dir, t: 
     // The streams reconnect: the phone's, and this device's by its old
     // cookie, refused; this device's by its session signed again, served.
     steve_session = phone_session;
-    var phone_again = try Stream.openWith(a, io, port, "/chat/recent/stream", "");
+    var phone_again = try Stream.openWith(a, io, port, recent_live, "");
     defer phone_again.close();
     steve_session = steves;
     var old_own = try Stream.openWith(a, io, port, "/devices/stream", "");
@@ -1501,7 +1501,7 @@ fn deviceSessionSteps(a: std.mem.Allocator, io: Io, port: u16, data: Io.Dir, t: 
     steve_session = try std.fmt.allocPrint(a, "{s}", .{steve_again});
     var own_again = try Stream.openWith(a, io, port, "/devices/stream", "");
     defer own_again.close();
-    var recent_again = try Stream.openWith(a, io, port, "/chat/recent/stream", "");
+    var recent_again = try Stream.openWith(a, io, port, recent_live, "");
     defer recent_again.close();
     try t.check("their reconnects: the phone's stream and this device's old cookie's refused, a 401, no stream; this device's session signed again opens both its streams", std.mem.startsWith(u8, phone_again.head, "HTTP/1.1 401 ") and
         std.mem.startsWith(u8, old_own.head, "HTTP/1.1 401 ") and own_again.isEventStream() and recent_again.isEventStream());
@@ -1970,11 +1970,15 @@ fn unpacked(a: std.mem.Allocator, gz: []const u8) ![]const Unpacked {
     return read_back.items;
 }
 
+/// Recent's stream opened from the last second a time can name, so it
+/// sends no tile from before it: the steps that want it live alone.
+const recent_live = "/chat/recent/stream?since=253402300799";
+
 /// Step 58: Recent, after a post in two topics a second apart: Tam's in
 /// #general's roc-chat, then Steve's in his DM with Tam.
 fn recentSteps(a: std.mem.Allocator, io: Io, port: u16, t: Steps, who: struct { tam: []const u8, uma: []const u8 }) !void {
     const dm_plans = "/chat/dm/1_2/plans";
-    var live = try Stream.open(a, io, port, "/chat/recent/stream");
+    var live = try Stream.open(a, io, port, recent_live);
     defer live.close();
     const in_channel = try postAs(a, io, port, who.tam, channel_url ++ "/send", "markdown=Tam+in+the+channel");
     try Io.Clock.Duration.sleep(.{ .clock = .awake, .raw = .fromMilliseconds(1100) }, io);
@@ -2001,8 +2005,8 @@ fn recentSteps(a: std.mem.Allocator, io: Io, port: u16, t: Steps, who: struct { 
     // The stream carries the viewer's own key too, so a new topic's
     // topic-added comes by as well, which the Recent page ignores.
     const notice = try live.expectEvent("event: message-notice\n", &.{"event: topic-added\n"});
-    const first = try live.expectEvent("event: tile\n", &.{"event: topic-added\n"});
-    const second = try live.expectEvent("event: tile\n", &.{"event: topic-added\n"});
+    const first = try live.expectEvent("id: ", &.{"event: topic-added\n"});
+    const second = try live.expectEvent("id: ", &.{"event: topic-added\n"});
     // The notice links to Tam's post itself: its anchor names the article on
     // the channel's page that holds her words.
     const notice_head = "event: message-notice\ndata: <a href=\"" ++ channel_url ++ "#msg-";
@@ -2018,17 +2022,37 @@ fn recentSteps(a: std.mem.Allocator, io: Io, port: u16, t: Steps, who: struct { 
     // A DM's tile names its other human, Tam, online since she just posted.
     try t.check("Recent's stream: Steve's open Recent page is sent each message's tile, as he sees it, Tam's first, then his own, naming Tam online", live.isEventStream() and
         has(steves.body, "data-stream=\"/chat/recent/stream\"") and
-        std.mem.startsWith(u8, first, "event: tile\ndata: <a class=\"recent-tile\" href=\"" ++ channel_url ++ "\">") and
+        has(first, "\nevent: tile\ndata: <a class=\"recent-tile\" href=\"" ++ channel_url ++ "\">") and
         has(first, "<span class=\"recent-who\">Tam: </span>Tam in the channel") and
-        std.mem.startsWith(u8, second, "event: tile\ndata: <a class=\"recent-tile\" href=\"" ++ dm_plans ++ "\" data-person=\"2\" data-presence=\"online\">") and
+        has(second, "\nevent: tile\ndata: <a class=\"recent-tile\" href=\"" ++ dm_plans ++ "\" data-person=\"2\" data-presence=\"online\">") and
         has(second, "<span class=\"recent-who\">You: </span>Steve in the DM"));
     // A message in Steve's own DM is a tile on his Recent stream, as any
     // other's is; its notice comes by too, since his own DM tells him.
     const to_self = try postAs(a, io, port, steve_session, self_notes ++ "/send", "markdown=Recent+hears+me");
-    const own_tile = try live.expectEvent("event: tile\n", &.{ "event: topic-added\n", "event: message-notice\n" });
+    const own_tile = try live.expectEvent("id: ", &.{ "event: topic-added\n", "event: message-notice\n" });
     try t.check("Recent's stream: a message in Steve's own DM is sent to his open Recent page as its tile, \"DM with Steve (you)\" by his green dot", to_self.status == 201 and
-        std.mem.startsWith(u8, own_tile, "event: tile\ndata: <a class=\"recent-tile\" href=\"" ++ self_notes ++ "\" data-person=\"1\" data-presence=\"online\">") and
+        has(own_tile, "\nevent: tile\ndata: <a class=\"recent-tile\" href=\"" ++ self_notes ++ "\" data-person=\"1\" data-presence=\"online\">") and
         has(own_tile, own_where) and has(own_tile, "<span class=\"recent-who\">You: </span>Recent hears me"));
+    // Issue #3: a message posted between a Recent page and its stream's
+    // opening. A second on, the page's newest tile is of `since`; Tam posts,
+    // then the stream opens from `since`, as app/recent.js opens it, and
+    // sends her tile first. Reconnecting with its id sends it again, as a
+    // tile of that very second may come twice.
+    try Io.Clock.Duration.sleep(.{ .clock = .awake, .raw = .fromMilliseconds(1100) }, io);
+    const since = files.current_utc_seconds_since_epoch(io);
+    const posted_between = try postAs(a, io, port, who.tam, channel_url ++ "/send", "markdown=Posted+between");
+    var resumed = try Stream.openWith(a, io, port, try std.fmt.allocPrint(a, "/chat/recent/stream?since={d}", .{since}), "");
+    defer resumed.close();
+    const caught = try resumed.expectEvent("id: ", &.{});
+    const caught_id = caught[4 .. std.mem.indexOfScalar(u8, caught, '\n') orelse 4];
+    var reconnected = try Stream.openWith(a, io, port, "/chat/recent/stream?since=0", try std.fmt.allocPrint(a, "last-event-id: {s}\r\n", .{caught_id}));
+    defer reconnected.close();
+    const again = try reconnected.expectEvent("id: ", &.{});
+    try t.check("Recent's stream, opened from its page's second after a message landed between the two, sends that message's tile first; a reconnect's Last-Event-ID wins over the query, and sends it again", posted_between.status == 201 and resumed.isEventStream() and
+        has(caught, "\nevent: tile\ndata: <a class=\"recent-tile\" href=\"" ++ channel_url ++ "\">") and has(caught, "Posted between") and
+        reconnected.isEventStream() and std.mem.eql(u8, again, caught));
+    const unplaced = try getAs(a, io, port, steve_session, "/chat/recent/stream");
+    try t.check("Recent's stream that names no second it opens from is a 400, saying so", unplaced.status == 400 and has(unplaced.body, "The stream names no second its page stands at"));
     try searchSteps(a, io, port, t, .{ .tam = who.tam, .uma = who.uma, .dm_plans = dm_plans });
 }
 
@@ -3324,14 +3348,14 @@ fn linkSteps(a: std.mem.Allocator, io: Io, port: u16, data: Io.Dir, t: Steps, he
     // Her open stream, which the link, ending her sessions, must end too.
     const steves = steve_session;
     steve_session = ivy;
-    var ivy_stream = try Stream.openWith(a, io, port, "/chat/recent/stream", "");
+    var ivy_stream = try Stream.openWith(a, io, port, recent_live, "");
     defer ivy_stream.close();
     steve_session = steves;
     const ivy_linked = try linkByGitHub(a, io, port, fake, ivy, "user-id-33");
     const ivy_stream_ended = if (ivy_stream.event()) |_| false else |e| e == error.EndOfStream;
     const ivy_after = try getAs(a, io, port, try cookieLine(a, ivy_linked), "/invites");
     steve_session = try cookieLine(a, ivy_linked);
-    var ivy_again = try Stream.openWith(a, io, port, "/chat/recent/stream", "");
+    var ivy_again = try Stream.openWith(a, io, port, recent_live, "");
     defer ivy_again.close();
     steve_session = steves;
     try t.check("a github-session-secret left from an earlier binding is replaced as she links; her open stream is ended, and her new session opens it again", ivy_linked.status == 303 and ivy_after.status == 200 and

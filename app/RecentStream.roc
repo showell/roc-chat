@@ -1,15 +1,30 @@
 ## This module is Recent's live stream, as Gopher Chat's
 ## `/chat/recent/stream` was: each human's Recent page holds one stream on
-## a bus key of its own (`bus_key`), live only, since the page itself is the
-## backlog. Each message added to a conversation is sent, as its tile, to
+## a bus key of its own (`bus_key`). Each message added to a conversation is sent, as its tile, to
 ## every human who may read it (`publish!`), the author included, each
 ## seeing it as their own page would ("You" for their own), and the page
 ## puts the tile at the top in place of the conversation's old one
 ## (app/recent.js). The viewer's own DM's tile is sent to them too, its
 ## label their own name, as Recent's page lists it: a message to yourself
 ## behaves like a message from anyone else.
+##
+## A page and its stream are two requests, and a message can land between
+## them, so the stream opens from the second its page was drawn at: the
+## page's newest tile's (`?since=<second>`, seconds since 1970, which
+## app/recent.js reads off that tile's time, `0` for a page of no tiles).
+## The stream first sends the tile of each conversation whose last message
+## is dated at or after it, oldest first, then goes live. Each tile is an
+## event whose id is its message's second, and a browser that reconnects says
+## the last id it saw (`Last-Event-ID`), which wins, as a conversation's
+## stream does (`ConversationStream`). Since a second is no message's
+## number, a tile of that very second may come twice; the page shows a tile
+## it already holds as it is. The Roc runs one call at a time and a message
+## is dated by the clock as its call runs, so every message posted after the
+## page is dated at or after its newest tile, unless the host's clock is
+## set back.
 import pf.Host
 import pf.Http
+import Ascii
 import Clock
 import HttpAnswer
 import ConversationKey
@@ -19,6 +34,8 @@ import UnvalidatedString
 import RecentFeed
 import Presence
 import PresenceNotices
+import RequestHeader
+import Timestamp
 import ServerSentEvent
 import StreamHolder
 import Transcript
@@ -31,21 +48,65 @@ RecentStream :: [].{
 	bus_key : UserId -> List(U8)
 	bus_key = |viewer| "/recent/${viewer.to_str()}".to_utf8()
 
-	## `viewer`'s Recent stream: live only, since the page is the backlog;
-	## each tile `publish!` sends them after, and what is sent to the viewer
-	## alone (`Presence.viewer_stream_key`), the top bar's notices among
-	## it, as Gopher Chat's Recent page heard its notify stream.
-	response : UserId -> Http.Response
-	response = |viewer|
+	## The second the reader's Recent stands at: the request's
+	## `Last-Event-ID` when it is sent, else its query's `since`; or why
+	## neither names one.
+	request_since : {
+		query : List(U8),
+		headers : List(Http.Header),
+	} -> Try(Timestamp, [NoSince, BadSince])
+	request_since = |{ query, headers }|
+		match RequestHeader.header_value(headers, "last-event-id") {
+			Sent(id) => second_of(id)
+			Repeated => Err(BadSince)
+			Unsent =>
+				if query.is_empty() {
+					Err(NoSince)
+				} else if query.starts_with(since_prefix) {
+					second_of(query.drop_first(since_prefix.len()))
+				} else {
+					Err(BadSince)
+				}
+		}
+
+	## Why a stream names no second, in words.
+	since_refusal_words : [NoSince, BadSince] -> Str
+	since_refusal_words = |why|
+		match why {
+			NoSince =>
+				"The stream names no second its page stands at: `?since=<second>`, or a Last-Event-ID."
+			BadSince =>
+				"The stream's second is not one: the seconds since 1970 in digits, with no leading 0."
+		}
+
+	## `viewer`'s Recent stream: the tile of each of `tiles` whose message is
+	## dated at or after `since`, oldest first, then each tile `publish!`
+	## sends them, and what is sent to the viewer alone
+	## (`Presence.viewer_stream_key`), the top bar's notices among it, as
+	## Gopher Chat's Recent page heard its notify stream.
+	response : {
+		viewer : UserId,
+		tiles : List(RecentFeed.Tile),
+		since : Timestamp,
+	} -> Http.Response
+	response = |{ viewer, tiles, since }|
 		HttpAnswer.stream({
 			keys: [RecentStream.bus_key(viewer), Presence.viewer_stream_key(viewer)],
 			holder: StreamHolder.user(viewer),
-			backlog: [],
+			backlog: tiles
+				.keep_if(|tile| is_dated_since(tile, since))
+				.sort_with(|one, other| DateTime.compare(one.time, other.time))
+				.join_map(RecentStream.frame),
 		})
 
-	## The event that carries `tile`: `tile`, its data the tile's HTML.
+	## The event that carries `tile`: `tile`, its id its message's second,
+	## its data the tile's HTML.
 	frame : RecentFeed.Tile -> List(U8)
-	frame = |tile| ServerSentEvent.named_event({ name: "tile", html: RecentFeed.tile_html(tile) })
+	frame = |tile|
+		List.concat(
+			"id: ${tile.time.to_timestamp().to_str()}\n".to_utf8(),
+			ServerSentEvent.named_event({ name: "tile", html: RecentFeed.tile_html(tile) }),
+		)
 
 	## The tile `reader` sees for the conversation `key` whose last message is
 	## now `latest`, its users `users`, the humans of `online_humans` online;
@@ -121,6 +182,31 @@ RecentStream :: [].{
 	}
 }
 
+since_prefix : List(U8)
+since_prefix = "since=".to_utf8()
+
+## Whether `tile`'s message is dated at or after the second `since`.
+is_dated_since : RecentFeed.Tile, Timestamp -> Bool
+is_dated_since = |tile, since|
+	tile.time.to_timestamp().to_seconds_since_epoch() >= since.to_seconds_since_epoch()
+
+## The second `bytes` spell: `0`, or the digits of a later second a time
+## can name, with no leading `0`, so a second has one spelling.
+second_of : List(U8) -> Try(Timestamp, [BadSince])
+second_of = |bytes| {
+	seconds =
+		if bytes == ['0'] {
+			0
+		} else {
+			Ascii.canonical_number(bytes, { most_digits: 12 }) ? |NotCanonical| BadSince
+		}
+	moment = Timestamp.at_second(seconds.to_i64_wrap())
+	match DateTime.from_timestamp(moment) {
+		Ok(_) => Ok(moment)
+		Err(OutOfRange) => Err(BadSince)
+	}
+}
+
 # ── tests
 ## The conversation at `path` in the sample directory with its default
 ## channel, `general`.
@@ -165,7 +251,11 @@ expect sent_to("/chat/dm/1_1/plans", "Steve") == "Steve You"
 # Each viewer's key, and the tile's event.
 expect RecentStream.bus_key(UserId.chat_owner) == "/recent/1".to_utf8()
 expect {
-	response = RecentStream.response(UserId.chat_owner)
+	response = RecentStream.response({
+		viewer: UserId.chat_owner,
+		tiles: [],
+		since: Timestamp.at_second(0),
+	})
 	response.kind == Stream
 		and response.body == []
 		and response.stream_keys == ["/recent/1".to_utf8(), "/viewers/1".to_utf8()]
@@ -180,4 +270,86 @@ expect
 			who: "You",
 			excerpt: "",
 		}),
-	).starts_with("event: tile\ndata: <a class=\"recent-tile\" href=\"/chat/dm/1_2/plans\">")
+	).starts_with("id: 1793646692\nevent: tile\ndata: <a class=\"recent-tile\" href=\"/chat/dm/1_2/plans\">")
+
+## The second a request with `query` and `headers` (name, value) opens
+## its stream from.
+since_by : Str, List((Str, Str)) -> Try(Timestamp, _)
+since_by = |query, headers|
+	RecentStream.request_since({
+		query: query.to_utf8(),
+		headers: headers.map(|(name, value)| { name: name.to_utf8(), value: value.to_utf8() }),
+	})
+
+## The second a request's stream opens from: the query's, and the
+## Last-Event-ID's, which wins; `0`, and a refusal of each wrong spelling.
+expect {
+	since_by("since=1793646692", []) == Ok(Timestamp.at_second(1793646692))
+		and since_by("since=0", []) == Ok(Timestamp.at_second(0))
+		and since_by("since=5", [("Last-Event-ID", "9")]) == Ok(Timestamp.at_second(9))
+		and since_by("", [("last-event-id", "9")]) == Ok(Timestamp.at_second(9))
+		and since_by("", []) == Err(NoSince)
+		and [
+			"since=",
+			"since=07",
+			"since=-1",
+			"since=1x",
+			"since=999999999999",
+			"after=5",
+			"since=5&x=1",
+		].all(|query| since_by(query, []) == Err(BadSince))
+		and since_by("since=5", [("Last-Event-ID", "x")]) == Err(BadSince)
+		and since_by("since=5", [("Last-Event-ID", "9"), ("Last-Event-ID", "9")]) == Err(BadSince)
+}
+
+## A tile of the conversation at `path` for Steve, its message of `second`
+## and saying `words`.
+tile_at : {
+	path : Str,
+	second : I64,
+	words : Str,
+} -> RecentFeed.Tile
+tile_at = |{ path, second, words }|
+	match RecentStream.reader_tile({
+		key: key_at(path),
+		reader: Sample.steve.id(),
+		users: Sample.directory.users(),
+		latest: {
+			author: Sample.steve.author(),
+			time: DateTime.from_timestamp(Timestamp.at_second(second)) ?? crash "RecentStream's tests: a time",
+			markdown: words,
+		},
+		online_humans: [],
+	}) {
+		Tile(tile) => tile
+		NoTile => crash "RecentStream's tests: Steve sees a tile"
+	}
+
+## Issue #3: a message posted after Steve's Recent page was drawn, and
+## before its stream opened, is in the stream's first send. The page's
+## newest tile is of second 100, so its stream opens from 100; the message
+## landed in second 101. The tile of second 90, older than the page, is
+## not sent again; one of second 100 itself may be, oldest first.
+expect {
+	on_page = tile_at({
+		path: "/chat/channel/general/plans",
+		second: 90,
+		words: "Seen",
+	})
+	newest_on_page = tile_at({
+		path: "/chat/dm/1_2/plans",
+		second: 100,
+		words: "Newest",
+	})
+	landed_between = tile_at({
+		path: "/chat/channel/general/news",
+		second: 101,
+		words: "Between",
+	})
+	body = RecentStream.response({
+		viewer: UserId.chat_owner,
+		tiles: [landed_between, newest_on_page, on_page],
+		since: Timestamp.at_second(100),
+	}).body
+	body == List.concat(RecentStream.frame(newest_on_page), RecentStream.frame(landed_between))
+}

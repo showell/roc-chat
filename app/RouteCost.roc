@@ -51,7 +51,7 @@ RouteCost :: [].{
 			SignedInOnly(StartGitHubLink) => Constant
 			SignedInOnly(ShowBrowse) => PerReaderPlaces
 			SignedInOnly(ShowRecent) => PerReaderPlaces
-			SignedInOnly(OpenRecentStream) => Constant
+			SignedInOnly(OpenRecentStream) => PerReaderPlaces
 			SignedInOnly(SearchEveryTopic(_)) => PerReaderPlaces
 			SignedInOnly(FollowTopicLink(_)) => PerReaderPlaces
 			SignedInOnly(FollowConversationLink(_)) => Constant

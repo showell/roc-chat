@@ -6,7 +6,9 @@
 ## answers. A conversation with no messages yet has no tile.
 ##
 ## A Recent page holds a live stream (`RecentStream`), which this module
-## opens too.
+## opens too, from the second the page stands at: it reads the tiles again,
+## as the page does, so a message posted between the page and its stream is
+## sent first.
 ##
 ## Both routes are a human's, by their own session: a key is refused, as
 ## Browse refuses one.
@@ -33,52 +35,44 @@ RecentRoute :: [].{
 	## A GET of Recent, for `acting`.
 	show! : { acting : SignedIn, directory : Directory } => Http.Response
 	show! = |{ acting, directory }|
-		match (acting.human_in_session(), Browse.places_for({ acting, directory })) {
-			(Ok(reader), Ok(places)) => {
-				reader_id = reader.as_user().id()
+		answer_with_tiles!({
+			acting,
+			directory,
+			answer: |tiles|
+				HttpAnswer.page(
+					200,
+					RecentFeed.page({ viewer: acting, tiles: RecentFeed.newest_first(tiles) }),
+				),
+		})
 
-				humans = directory.users().to_list().keep_oks(|user| user.as_human())
-				online_humans = PresenceNotices.load_online_humans!({
-					humans: humans.map(|human| human.id()),
-					now: Clock.read_clock!({}),
+	## A GET of Recent's stream, for `acting`, from the second the request
+	## names (`query` and `headers`, read by `RecentStream.request_since`):
+	## the tiles of that second and after, then each tile
+	## `RecentStream.publish!` sends them.
+	open_stream! : {
+		acting : SignedIn,
+		directory : Directory,
+		query : List(U8),
+		headers : List(Http.Header),
+	} => Http.Response
+	open_stream! = |{ acting, directory, query, headers }|
+		match (acting.human_in_session(), RecentStream.request_since({ query, headers })) {
+			(Err(_), _) => key_refusal
+			(Ok(_), Err(why)) =>
+				HttpAnswer.page(
+					400,
+					PageKit.notice({ title: "Bad stream", text: RecentStream.since_refusal_words(why) }),
+				)
+			(Ok(reader), Ok(since)) =>
+				answer_with_tiles!({
+					acting,
+					directory,
+					answer: |tiles| RecentStream.response({
+						viewer: reader.as_user().id(),
+						tiles,
+						since,
+					}),
 				})
-				match load_tiles!({
-					places,
-					reader: reader_id,
-					viewer: reader.as_user().name(),
-					online_humans,
-				}) {
-					Ok(tiles) =>
-						HttpAnswer.page(
-							200,
-							RecentFeed.page({
-								viewer: acting,
-								tiles: RecentFeed.newest_first(tiles),
-							}),
-						)
-					Err(Unreadable(key)) => HttpAnswer.page(
-						500,
-						PageKit.notice({
-							title: "Failed",
-							text: "The last message of ${key.url_path(Page)} is not one this chat writes.",
-						}),
-					)
-					Err(FileSystem(fault)) => HttpAnswer.page(
-						500,
-						PageKit.notice({ title: "Failed", text: FileFacts.fault_words(fault) }),
-					)
-				}
-			}
-			_ => key_refusal
-		}
-
-	## A GET of Recent's stream, for `acting`: live only, since the page is
-	## the backlog; each tile `RecentStream.publish!` sends them after.
-	open_stream : SignedIn -> Http.Response
-	open_stream = |acting|
-		match acting.human_in_session() {
-			Ok(reader) => RecentStream.response(reader.as_user().id())
-			Err(_) => key_refusal
 		}
 
 	## The last message of the conversation `key`, or `NoMessages` when it has
@@ -95,6 +89,46 @@ RecentRoute :: [].{
 			File(utf8) => Transcript.latest_message(utf8).map_err(|Unreadable| Unreadable(key))
 		}
 }
+
+## `answer` of the tile of each conversation `acting` may read that has a
+## message, as they see it; unless they are no human in their own session,
+## or a read failed, or a last message is not one the chat writes. Recent's
+## page and its stream read the tiles so, so the two can't disagree.
+answer_with_tiles! : {
+	acting : SignedIn,
+	directory : Directory,
+	answer : List(RecentFeed.Tile) -> Http.Response,
+} => Http.Response
+answer_with_tiles! = |{ acting, directory, answer }|
+	match (acting.human_in_session(), Browse.places_for({ acting, directory })) {
+		(Ok(reader), Ok(places)) => {
+			humans = directory.users().to_list().keep_oks(|user| user.as_human())
+			online_humans = PresenceNotices.load_online_humans!({
+				humans: humans.map(|human| human.id()),
+				now: Clock.read_clock!({}),
+			})
+			match load_tiles!({
+				places,
+				reader: reader.as_user().id(),
+				viewer: reader.as_user().name(),
+				online_humans,
+			}) {
+				Ok(tiles) => answer(tiles)
+				Err(Unreadable(key)) => HttpAnswer.page(
+					500,
+					PageKit.notice({
+						title: "Failed",
+						text: "The last message of ${key.url_path(Page)} is not one this chat writes.",
+					}),
+				)
+				Err(FileSystem(fault)) => HttpAnswer.page(
+					500,
+					PageKit.notice({ title: "Failed", text: FileFacts.fault_words(fault) }),
+				)
+			}
+		}
+		_ => key_refusal
+	}
 
 ## The tile of each conversation of `places` that has a message, as the
 ## human `reader`, named `viewer`, sees it, the humans of `online_humans`
