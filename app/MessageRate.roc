@@ -53,8 +53,9 @@ MessageRate :: [].{
 	MessageTally : { count : I64, since : Timestamp }
 
 	## The tally at `now` from what the host keeps under the two keys: a
-	## fresh one, of no messages from `now`, when either is missing or the
-	## window has ended.
+	## fresh one, of no messages from `now`, when either is missing or a
+	## whole window has passed since it started. A clock that steps back
+	## keeps the tally, as `SignUpLimits` keeps its slots.
 	tally_of : {
 		count : { second : I64, status : [Found, Missing] },
 		since : { second : I64, status : [Found, Missing] },
@@ -65,11 +66,10 @@ MessageRate :: [].{
 		match (count.status, since.status) {
 			(Found, Found) => {
 				started = Timestamp.at_second(since.second)
-				window = { from: started, until: started.plus(MessageRate.window_seconds) }
-				if now.is_during(window) {
-					{ count: count.second, since: started }
-				} else {
+				if now.seconds_since(started).is_at_least(MessageRate.window_seconds) {
 					fresh
+				} else {
+					{ count: count.second, since: started }
 				}
 			}
 			(Found, Missing) | (Missing, Found) | (Missing, Missing) => fresh
@@ -153,6 +153,9 @@ expect
 expect tally_at_noon({ count: 12, ago: 0 }) == { count: 12, since: noon }
 expect tally_at_noon({ count: 12, ago: 59 }) == { count: 12, since: Timestamp.at_second(999_941) }
 expect tally_at_noon({ count: 30, ago: 60 }) == { count: 0, since: noon }
+
+## A clock that steps back keeps the count: its window ends only a whole window past its start.
+expect tally_at_noon({ count: 30, ago: -5 }) == { count: 30, since: Timestamp.at_second(1_000_005) }
 # The thirtieth message in a window passes; the thirty-first is refused.
 expect MessageRate.tally_with_message({ count: 29, since: noon }) == Ok({ count: 30, since: noon })
 expect MessageRate.tally_with_message({ count: 30, since: noon }) == Err(TooManyMessages)
