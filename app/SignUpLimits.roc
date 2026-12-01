@@ -86,7 +86,10 @@ is_free : [NeverUsed, UsedAt(Timestamp)], Timestamp -> Bool
 is_free = |used, now|
 	match used {
 		NeverUsed => Bool.True
-		UsedAt(at) => Window.of({ started: at, length: SignUpLimits.github_sign_up_window }).has_ended(now)
+		UsedAt(at) => {
+			window = Window.of({ started: at, length: SignUpLimits.github_sign_up_window })
+			window.has_ended(now)
+		}
 	}
 
 ## Whether a slot used as `one` is strictly older than one used as `other`:
