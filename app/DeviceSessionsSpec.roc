@@ -287,6 +287,22 @@ expect
 		"20  safari ios",
 	].all(|line| DeviceSignIns.sign_ins_from_file("${line}\n".to_utf8()) == Err(Damaged))
 
+## A sign-ins file with an empty line anywhere is `Damaged`, as
+## `sign_ins_to_file` never writes one.
+expect
+	[
+		"\n",
+		"\n20 safari ios\n",
+		"20 safari ios\n\n10 other other\n",
+		"20 safari ios\n\n",
+	].all(|text| DeviceSignIns.sign_ins_from_file(text.to_utf8()) == Err(Damaged))
+
+## A sign-ins file whose last line has no line feed is `Damaged`.
+expect
+	["20 safari ios", "20 safari ios\n10 other other"].all(
+		|text| DeviceSignIns.sign_ins_from_file(text.to_utf8()) == Err(Damaged),
+	)
+
 # The page: the sign-ins listed, each when and from what, or a line saying
 # there are none; the button that signs every other device out, under the
 # id the notice of a new device links to.

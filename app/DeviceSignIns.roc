@@ -64,11 +64,19 @@ DeviceSignIns :: [].{
 			)
 			.join_map(Str.to_utf8)
 
-	## The sign-ins a file's `bytes` hold, as `sign_ins_to_file` writes them; unless
-	## a line is anything else (`Damaged`).
+	## The sign-ins a file's `bytes` hold, as `sign_ins_to_file` writes them:
+	## each a line ending in its line feed, none empty; unless a line is
+	## anything else, an empty line or a last line with no line feed included
+	## (`Damaged`).
 	sign_ins_from_file : List(U8) -> Try(List(DeviceSignIns.SignIn), [Damaged])
 	sign_ins_from_file = |bytes|
-		bytes.split_on('\n').drop_if(List.is_empty).map_try(sign_in_from_line)
+		if bytes.is_empty() {
+			Ok([])
+		} else if bytes.last() == Ok('\n') {
+			bytes.drop_last(1).split_on('\n').map_try(sign_in_from_line)
+		} else {
+			Err(Damaged)
+		}
 }
 
 ## The marks of each browser's family, in the order they are looked for.
